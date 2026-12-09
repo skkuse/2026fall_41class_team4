@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>SKKU MAP · 교내 시설과 주변 식당</title>
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="discovery.css">
+  <script defer src="vendor/leaflet/leaflet.js"></script>
+  <script defer src="catalogue.js"></script>
+  <script defer src="traces.js"></script>
+  <script defer src="trace-source.js"></script>
+  <script defer src="rectification.js"></script>
+  <script defer src="room-evidence.js"></script>
+  <script defer src="entrance-evidence.js"></script>
+  <script defer src="schematic-coordinates.js"></script>
+  <script defer src="visitor-floor-plans.js"></script>
+  <script defer src="floorplan.js"></script>
+  <script defer src="discovery-data.js"></script>
+  <script defer src="sheet-gestures.js"></script>
+  <script defer src="discovery.js"></script>
+  <script defer src="device-location.js"></script>
+  <script defer src="campus-access.js"></script>
+  <script defer src="student-search.js"></script>
+  <script defer src="visitor-tools.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="identity"><span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15m6-12v15"/></svg>
+    </span><div><strong>SKKU MAP</strong><span>성균관대학교 자연과학캠퍼스</span></div></div>
+  </header>
+  <main class="workbench">
+    <section class="search-panel" aria-labelledby="search-title">
+      <div class="search-header">
+        <h1 id="search-title" class="visually-hidden">캠퍼스 탐색</h1>
+        <nav class="search-modes" aria-label="검색 대상">
+          <button id="facility-tab" type="button" aria-pressed="true">교내 시설</button>
+          <button id="restaurant-tab" type="button" aria-pressed="false">주변 식당</button>
+          <button id="tour-tab" type="button" aria-pressed="false">캠퍼스 투어</button>
+        </nav>
+        <div class="search-entry" id="search-entry">
+        <form id="place-search">
+          <label class="visually-hidden" for="place-query">장소 또는 호실 검색</label>
+          <div class="search-box">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg>
+            <input id="place-query" type="search" placeholder="건물명, 시설명, 호실 번호" autocomplete="off" maxlength="200">
+            <button type="submit">검색</button>
+          </div>
+        </form>
+        <label id="ai-search-control"><input id="ai-search" type="checkbox" autocomplete="off" disabled>AI 검색</label>
+        </div>
+        <p id="ai-availability" role="status" hidden>
+          <span id="ai-availability-text"></span>
+          <a id="ai-https-link" href="https://skkumap.isefour.duckdns.org:8443/" hidden>내부 HTTPS 열기</a>
+          <button id="ai-status-retry" type="button" hidden>다시 확인</button>
+        </p>
+        <div id="search-tools" class="search-tools">
+          <button type="button" id="place-suggestions" hidden>시설 추천</button>
+          <button type="button" id="toggle-restaurant-filters" aria-controls="restaurant-filters" aria-expanded="false" hidden>검색 조건</button>
+          <div class="quick-search" id="facility-quick" aria-label="바로 찾기">
+            <button type="button" data-query="학술정보관">학술정보관</button>
+            <button type="button" data-query="행정실">행정실</button>
+            <button type="button" data-query="프린트">프린트</button>
+            <button type="button" id="today-cafeteria">오늘 학식</button>
+          </div>
+        </div>
+        <div class="restaurant-filters" id="restaurant-filters" hidden>
+          <label class="origin-field">거리 기준 <select id="origin"></select></label>
+          <label>종류 <select id="food-category"><option value="">전체</option></select></label>
+          <label>메뉴 예산 <select id="food-budget">
+            <option value="">전체</option><option value="6000">6천 원 이하</option>
+            <option value="10000">1만 원 이하</option><option value="15000">1만 5천 원 이하</option>
+            <option value="20000">2만 원 이하</option></select></label>
+          <label class="address-option"><input id="include-address" type="checkbox"> 좌표 미확인 식당도 보기</label>
+          <details id="meal-settings">
+            <summary>이동·식사 시간</summary>
+            <div class="meal-fields">
+              <label>총시간<input id="meal-limit" type="text" placeholder="예: 1시간 30분"></label>
+              <label>식사 시간<input id="meal-dining" type="text" placeholder="예: 30분"></label>
+              <label>이동<select id="meal-legs"><option value="">자동</option><option value="1">편도</option><option value="2">왕복</option></select></label>
+            </div>
+          </details>
+        </div>
+      </div>
+      <div class="result-sheet" aria-labelledby="results-title">
+      <button type="button" class="sheet-handle" aria-controls="result-panel" aria-label="검색 목록 높이 조절"></button>
+      <div class="results-heading">
+        <h2 id="results-title">교내 건물</h2>
+        <span id="result-status" role="status">지도 불러오는 중</span>
+        <button type="button" id="toggle-results" aria-controls="result-panel" aria-expanded="false">목록 보기</button>
+      </div>
+      <div id="result-panel">
+        <div id="tour-intro" hidden>
+          <p id="tour-intro-text"></p>
+          <button type="button" class="primary-action" id="tour-start" disabled>투어 시작</button>
+          <button type="button" id="tour-retry" hidden>다시 불러오기</button>
+        </div>
+        <p id="tour-status" role="status"></p>
+        <span id="service-search-status" role="status"></span>
+        <div id="mobile-search-shortcuts" class="search-tools" hidden></div>
+        <section id="ai-answer" aria-labelledby="answer-heading" aria-live="polite" hidden>
+          <h2 id="answer-heading">답변</h2>
+          <p id="answer-text"></p>
+          <ul id="answer-details"></ul>
+          <div id="answer-menu"></div>
+          <div id="answer-places"></div>
+          <div id="answer-sources"></div>
+        </section>
+        <p id="search-scope" class="search-scope" hidden></p>
+        <div id="discovery-results"></div>
+        <button class="show-more" id="show-more" type="button" hidden>결과 더 보기</button>
+      </div>
+      </div>
+    </section>
+    <section class="map-panel" aria-label="캠퍼스 및 주변 지도" data-mode="facility">
+      <div id="discovery-map" aria-label="캠퍼스와 인근 거리, 식당 위치"></div>
+      <div class="map-actions">
+        <button type="button" id="map-home" aria-label="지도 전체 보기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg>전체 보기</button>
+        <button type="button" id="map-building-labels" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M6 19V7l6-3v15m0-11h6v11M8.5 9.5h1m-1 3h1m5 1h1"/></svg>건물명</button>
+        <button type="button" id="near-here">지도에서 식당 찾기</button>
+      </div>
+      <div class="map-legend" aria-label="지도 범례">
+        <span><i class="facility-key"></i>교내 건물</span>
+        <span id="map-food-key" hidden><i class="restaurant-key"></i>식당</span>
+      </div>
+      <div id="desktop-detail-home"><article class="place-detail" id="place-detail" aria-label="선택한 장소 상세" hidden>
+        <button type="button" class="sheet-handle" aria-controls="detail-content" aria-label="장소 상세 높이 조절"></button>
+        <header class="place-detail-heading">
+          <div class="mobile-detail-actions">
+            <button type="button" id="detail-back-to-list">목록으로</button>
+            <button type="button" id="detail-show-map" hidden>지도 보기</button>
+          </div>
+          <button class="detail-close" id="close-detail" type="button" aria-label="장소 상세 닫기">×</button>
+          <p id="detail-category"></p>
+          <h2 id="detail-name"></h2>
+        </header>
+        <div id="detail-content">
+        <p id="detail-location"></p>
+        <p id="detail-description"></p>
+        <div id="detail-introduction-sources"></div>
+        <div id="tour-controls" class="route-actions" hidden>
+          <button type="button" id="tour-back">이전 장소</button>
+          <button type="button" id="tour-next">다음 장소</button>
+          <button type="button" id="tour-skip">건너뛰기</button>
+          <button type="button" id="tour-end">투어 종료</button>
+        </div>
+        <section id="tour-stop-notes" aria-labelledby="tour-stop-title" hidden>
+          <h3 id="tour-stop-title"></h3>
+          <p id="tour-stop-tip"></p>
+          <a id="tour-stop-source" target="_blank" rel="noopener noreferrer"></a>
+        </section>
+        <p id="detail-match" hidden></p>
+        <section id="route-controls" aria-label="교내 도보 길안내" hidden>
+          <p id="route-status" role="status"></p>
+          <div id="route-overview" hidden>
+            <p id="route-breakdown"></p>
+            <button id="fit-route" type="button">전체 경로 보기</button>
+            <button id="open-route-floor" type="button" hidden>실내 경로 도면</button>
+          </div>
+          <label><input id="route-consent" type="checkbox"> 현재 위치를 이 길안내에 사용</label>
+          <div class="route-actions">
+            <button type="button" id="start-route">도보 경로 보기</button>
+            <button type="button" id="stop-route" hidden>안내 종료</button>
+          </div>
+          <a id="gps-help" href="gps-test.html" target="_blank" rel="noopener" hidden>GPS 상태 확인</a>
+          <details id="route-instructions" hidden>
+            <summary>단계별 안내</summary>
+            <ol id="route-steps"></ol>
+          </details>
+        </section>
+        <div id="detail-floor-home"><section id="detail-floor" aria-label="층별 도면" hidden>
+          <div class="detail-floor-controls" id="detail-floor-levels"></div>
+          <div class="floor-dialog-tools">
+            <button id="floor-zoom-out" type="button" aria-label="도면 축소">−</button>
+            <button id="floor-zoom-reset" type="button">맞춤</button>
+            <button id="floor-zoom-in" type="button" aria-label="도면 확대">+</button>
+          </div>
+          <div class="floor-viewport"><div id="detail-floor-vector"></div></div>
+            <p id="detail-floor-status" role="status"></p>
+            <button id="route-to-floor-room" type="button" hidden>이 호실까지 길안내</button>
+          <div class="floor-dialog-rooms">
+            <label for="floor-room-query">이 층 공간 검색</label>
+            <input type="search" id="floor-room-query" placeholder="호실 번호 또는 시설명" autocomplete="off">
+            <ul id="floor-room-results" aria-label="이 층 공간"></ul>
+          </div>
+        </section></div>
+        <p id="detail-access" hidden></p>
+        <div id="detail-hours" hidden></div>
+        <div id="detail-menu" hidden></div>
+        <div id="detail-actions"></div>
+        <p id="external-map-status" role="status"></p>
+        </div>
+      </article></div>
+    </section>
+    <div id="mobile-detail-home" hidden></div>
+  </main>
+  <dialog id="floor-dialog" aria-labelledby="floor-dialog-title">
+    <header class="floor-dialog-header">
+      <h2 id="floor-dialog-title">층별 도면</h2>
+      <form method="dialog"><button type="submit" autofocus>닫기</button></form>
+    </header>
+    <div id="floor-dialog-content"></div>
+  </dialog>
+</body>
+</html>

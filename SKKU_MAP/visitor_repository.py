@@ -1,0 +1,85 @@
+"""Read-only SQLite access and public map/place records."""
+
+from collections import defaultdict
+import json
+from pathlib import Path
+import sqlite3
+
+from data.building_introductions import building_introductions
+
+
+ROOT = Path(__file__).resolve().parent
+DATABASE = ROOT / "data" / "skku_map.sqlite3"
+
+
+def open_database(path=DATABASE):
+    db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def records(db, sql, params=()):
+    return [dict(row) for row in db.execute(sql, params)]
+
+
+def dataset(db):
+    return dict(db.execute("SELECT key,value FROM dataset"))
+
+
+def campus_map(db):
+    data = dataset(db)
+    return {
+        "nodes": records(db, "SELECT * FROM nodes ORDER BY id"),
+        "edges": records(db, "SELECT * FROM edges ORDER BY id"),
+        "buildings": records(db, "SELECT * FROM buildings ORDER BY id"),
+        "dataset": {key: json.loads(data[key]) for key in ("boundary_lonlat", "footprints", "origins")},
+    }
+
+
+def restaurant_places(db, identifier=None):
+    filter_sql, args = (" WHERE r.id=?", (identifier,)) if identifier is not None else ("", ())
+    places = records(db, """SELECT r.*, l.latitude,l.longitude,l.match_method,l.source_url AS location_source,
+        m.naver_url, CASE WHEN m.naver_url IS NOT NULL THEN '원본 식당 자료' END AS naver_link_source,
+        s.source_url, s.verified_at
+        FROM restaurants r LEFT JOIN restaurant_locations l ON l.restaurant_id=r.id
+        LEFT JOIN restaurant_map_links m ON m.restaurant_id=r.id
+        LEFT JOIN restaurant_sources s ON s.restaurant_id=r.id""" + filter_sql + " ORDER BY r.id", args)
+    menus = defaultdict(list)
+    where = " WHERE restaurant_id=?" if identifier is not None else ""
+    for row in records(db, "SELECT restaurant_id,name,price,price_status FROM menu_items" + where + " ORDER BY id", args):
+        menus[row.pop("restaurant_id")].append(row)
+    for place in places:
+        place.update(kind="restaurant", menus=menus[place["id"]])
+    return places
+
+
+def building_places(db):
+    aliases = defaultdict(list)
+    for key, alias in db.execute("SELECT building_id,alias FROM aliases"):
+        aliases[key].append(alias)
+    buildings = records(db, "SELECT * FROM buildings ORDER BY id")
+    introductions = building_introductions()
+    for building in buildings:
+        building.update(kind="building", category=building.get("category") or "교내 건물", aliases=aliases[building["id"]])
+        if introduction := introductions.get(building["name"]):
+            building["introduction"] = introduction
+    return buildings
+
+
+def facility_places(db):
+    words = defaultdict(list)
+    for key, keyword in db.execute("SELECT facility_id,keyword FROM facility_services"):
+        words[key].append(keyword)
+    facilities = records(db, """SELECT f.*,b.name AS building_name,b.building_no,b.latitude,b.longitude
+        FROM facilities f JOIN buildings b ON b.id=f.building_id ORDER BY f.id""")
+    for facility in facilities:
+        facility.update(kind="facility", keywords=words[facility["id"]])
+    return building_places(db) + facilities
+
+
+def get_place(db, kind, identifier):
+    if kind == "restaurant":
+        return next(iter(restaurant_places(db, identifier)), None)
+    if kind in {"building", "facility"}:
+        return next((p for p in facility_places(db) if p["kind"] == kind and p["id"] == identifier), None)
+    return None

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>GPS 확인 · SKKU MAP</title>
+  <link rel="stylesheet" href="discovery.css">
+  <script defer src="device-location.js"></script>
+  <script defer src="gps-test.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <span>SKKU MAP</span>
+    <a class="primary-action" href="./">캠퍼스 지도</a>
+  </header>
+  <main class="gps-test">
+    <h1>GPS 확인</h1>
+    <p id="gps-environment"></p>
+    <section aria-labelledby="gps-reception">
+      <h2 id="gps-reception">1. 휴대전화 위치 수신</h2>
+      <p>실내나 캠퍼스 밖에서도 위치 수신과 정확도를 확인할 수 있습니다.</p>
+      <button id="gps-read" class="primary-action" type="button">현재 위치 확인</button>
+      <p id="gps-position" role="status"></p>
+    </section>
+    <section aria-labelledby="gps-routing">
+      <h2 id="gps-routing">2. 교내 경로 계산</h2>
+      <p>캠퍼스 안이나 가까운 곳에서 삼성학술정보관까지의 경로를 확인합니다. 이 버튼을 누르면 방금 확인한 위치를 길안내 계산에 사용합니다.</p>
+      <button id="gps-route" class="primary-action" type="button" disabled>교내 경로 확인</button>
+      <p id="gps-route-result" role="status"></p>
+    </section>
+  </main>
+</body>
+</html>
