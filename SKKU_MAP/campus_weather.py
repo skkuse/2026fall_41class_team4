@@ -1,6 +1,5 @@
 """Cache modelled current rainfall at the campus, independent of user GPS."""
 
-from http.client import HTTPException
 import json
 from math import isfinite
 from threading import Lock
@@ -27,7 +26,7 @@ def campus_rain():
             if all(type(amount) in (float, int) and isfinite(amount) and amount >= 0
                    for amount in (rain, showers)):
                 result = "rain" if rain + showers > 0 else "dry"
-        except (OSError, HTTPException, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError):
             pass
         _cached = (monotonic() + (30 if result == "unavailable" else 180), result)
         return result

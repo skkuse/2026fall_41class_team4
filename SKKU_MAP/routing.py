@@ -44,7 +44,7 @@ def outdoor_edges(conn, indoor_pairs=None):
 
 
 def find_route(conn, start_node, *, building_id=None, facility_id=None, target_node=None,
-               preference="shortest", when=None):
+               preference="shortest", when=None, indoor_only=False):
     """Choose a reachable entrance or indoor destination on a dated traversal."""
     if sum(value is not None for value in (building_id, facility_id, target_node)) != 1:
         raise ValueError("Specify one destination")
@@ -107,9 +107,10 @@ def find_route(conn, start_node, *, building_id=None, facility_id=None, target_n
         graph[step.start].append(step)
         graph[step.end].append(step.reversed())
 
-    indoor_pairs = {frozenset(row[:2]) for row in passages}
-    for a, b, distance in outdoor_edges(conn, indoor_pairs):
-        join(Step(a, b, distance, "outdoor"))
+    if not indoor_only:
+        indoor_pairs = {frozenset(row[:2]) for row in passages}
+        for a, b, distance in outdoor_edges(conn, indoor_pairs):
+            join(Step(a, b, distance, "outdoor"))
     for row in passages:
         step = Step(*row[:9])
         if (is_open(*row[9:]) and (step.start_building, step.start) not in closed_nodes

@@ -285,29 +285,6 @@ const FloorPlan = (() => {
     return [x, y / verticalScale, width, height / verticalScale];
   }
 
-  function placePhoto(image, frame, layout, plan, label) {
-    const [left, top, width, height] = photoRegion(layout);
-    const [w, h] = size(layout);
-    frame.style.aspectRatio = w + "/" + h;
-    if (layout.projection) {
-      image.style.width = image.style.height = "100%";
-      image.style.left = image.style.top = "0";
-      image.alt = label;
-      image.src = layout.projection.photo;
-      return;
-    }
-    image.style.width = 100000 / width + "%";
-    image.style.height = 100000 / height + "%";
-    image.style.left = -left * 100 / width + "%";
-    image.style.top = -top * 100 / height + "%";
-    image.alt = label;
-    image.src = plan.src;
-  }
-
-  function sourceLink(plan) {
-    return plan.publicSize || location.protocol === "file:" ? plan.original : plan.src;
-  }
-
   function exportSvg(layout, title) {
     const svg = drawVector(layout, title, () => {});
     const [width, height] = size(layout);
@@ -389,5 +366,5 @@ const FloorPlan = (() => {
     drawing.append(layer);
   }
 
-  return {download, draw, drawVector, fitRoomLabels, fromFraction, placePhoto, preference, resolve, roomLayer, showRoute, size, sourceLink, toFraction};
+  return {download, draw, drawVector, fitRoomLabels, fromFraction, preference, resolve, roomLayer, showRoute, size, toFraction};
 })();

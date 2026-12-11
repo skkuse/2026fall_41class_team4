@@ -5,11 +5,12 @@ const StudentSearch = (() => {
   const libraryGuide = ["성균웹진 도서관 이용 안내", "https://www.skku.edu/skkuzine/section/coverStory.do?articleNo=117619&mode=list"];
   const hours = ["학교 편의시설 안내", "https://www.skku.edu/skku/campus/support/welfare_02.do"];
   const libraryHours = ["2026학년도 도서관 운영 안내", "https://oiss.skku.edu/oiss/admission_undergraduate.do?articleNo=227485&attachNo=204332&mode=download#page=14"];
-  const shuttle = ["학교 셔틀버스 안내", "https://skku.kr/skku/campus/support/welfare_12.do?mode=hnView&srId=52"];
-  const shuttleRoutes = ["2026학년도 2학기 자과캠 셔틀 노선", "https://www.skku.ac.kr/skku/campus/support/welfare_12.do?mode=nView&srId=52"];
   const dining = ["총학생회 교내 식당 지도", "https://student.skku.edu/student/ja_map_food.do"];
   const schoolMenus = ["학교 자과캠 식단", "https://www.skku.edu/skku/campus/support/welfare_11_1.do"];
   const dorm = ["봉룡학사 식당 이용 안내", "https://dorm.skku.edu/_custom/skku/_common/board/download.jsp?article_no=54987&attach_no=5006#page=5"];
+  const singwanDining = ["신관 편의시설 안내", "https://dorm.skku.edu/dorm_suwon/lifeguide/singwan_convenience.jsp"];
+  const jigwanDining = ["지관 편의시설 안내", "https://dorm.skku.edu/dorm_suwon/lifeguide/jigwan_convenience.jsp"];
+  const lostAndFound = ["학교 유실물 절차", "https://search.skku.edu/skku/campus/support/lost_and_found.do"];
   const rental = ["총학생회 물품 대여 현황", "https://student.skku.edu/student/rental2.do"];
   const councilHours = ["자과캠 2026년 2학기 오피스아워 공지", "https://student.skku.edu/student/notice3.do?articleNo=67578&mode=view"];
   const councilFAQ = ["총학생회 FAQ", "https://student.skku.edu/student/FAQ.do"];
@@ -21,7 +22,6 @@ const StudentSearch = (() => {
   const isLibrary = /디도|삼성(?:학술)?정보관|도서관/;
   const readingHours = ["학교 열람실 운영 안내", "https://ssghakbu.skku.edu/m/menupage.do?menuId=26"];
   const scholarships = ["학교 장학제도", "https://sku.kr/skku/campus/support/scholarship.do"];
-  const smoking = ["총학생회 지정 흡연구역 안내", "https://student.skku.edu/student/notice3.do?articleNo=52473&mode=view"];
 
   const guides = [
     [/장학.*(?:문의|어디|사무실|연락|상담)/,
@@ -36,27 +36,18 @@ const StudentSearch = (() => {
     [/(?:산학협력센터|85동).*(?:엘리베이터|승강기)/,
       "산학협력센터는 85동입니다. 엘리베이터의 위치나 연결 층은 확인된 도면과 시설 목록에 등록되어 있지 않습니다.",
       ["85"], [accessibility]],
-    [/흡연구역|흡연장소/,
-      "총학생회 지정 흡연구역 안내를 열 수 있습니다. 요청한 기준점과 가장 가까운 구역은 등록 지도에서 확인되지 않습니다.",
-      [], [smoking]],
     [/(?:자과캠|자연과학캠퍼스).*수영장/,
       "자연과학캠퍼스의 등록 시설에서 수영장 위치를 확인하지 못했습니다. 교내 체육시설은 학교 편의시설 안내를 확인하세요.",
       [], [hours]],
     [/^(?!.*(?:휠체어|경사로|계단|엘리베이터))[^?]*26동.*(?:들어가|출입구|입구)/,
-      "학교의 과거 건물 출입 공지에는 제2공학관 26동 1층 출입구가 나옵니다. 현재 개방 여부는 현장에서 확인하세요. 수업 호실 번호가 있으면 층별 도면에서 찾아볼 수 있습니다.",
-      ["26"], [["학교 건물별 출입구 안내", "https://skb.skku.edu/haksaeng/haksa.do?articleNo=112218&mode=view"]]],
-    [/사당.*셔틀|셔틀.*사당/,
-      "학교의 2026년 2학기 자과캠 셔틀 노선표에는 사당역 승차장이 없습니다. 현재 노선은 학교 안내에서 확인하세요.",
-      [], [shuttleRoutes]],
-    [/(?:인사캠|명륜)(?:에서|출발).*셔틀|셔틀.*(?:인사캠|명륜)(?:에서|출발)/,
-      "인사캠에서 자과캠으로 가는 셔틀은 600주년기념관 맞은편 학생회관 버스 주차장에서 탑승합니다. 출발 시각은 해당 학기 학교 시간표를 확인하세요.",
-      [], [shuttle]],
-    [/셔틀.*(?:인사캠|인자|자인|명륜)|(?:인사캠|인자|자인|명륜).*셔틀/,
-      "자과캠에서 인사캠으로 가는 캠퍼스 간 셔틀은 N센터 맞은편에서 탑승합니다. 출발 시각은 해당 학기 학교 시간표를 확인하세요.",
-      ["86"], [shuttle]],
+      "제2공학관 26동은 1층 현관으로 들어갈 수 있습니다. 1층 피난도에는 서쪽 출구가 표시되어 있습니다. 현재 이용 가능한 문은 현장 표지에서 확인하세요.",
+      ["26"], [["학교 자산관리처 26동 1층 출입구 안내", "https://ice.skku.edu/ice/notice_grad.do?articleNo=208548&attachNo=178236&mode=download#page=2"]]],
     [/(?:디도|삼성학술정보관|도서관).*(?:모바일학생증|킹고m)|(?:모바일학생증|킹고m).*(?:디도|삼성학술정보관|도서관)/,
       "이용 자격이 활성화된 모바일 학생증의 QR을 삼성학술정보관 출입 게이트에 인식하면 들어갈 수 있습니다.",
       ["48"], [libraryGuide, library]],
+    [/잃어버|분실|유실|습득|두고왔/,
+      "삼성학술정보관에서 물건을 잃어버렸다면 도서관 안내 데스크나 건물 경비실에 먼저 문의하세요. 건물에서 접수한 유실물은 학생지원팀으로 인계될 수 있으니 학교 유실물 절차에서 연락처를 확인하세요.",
+      ["48", "03"], [library, lostAndFound], isLibrary],
     [/(?:노트북).*(?:공부|열람|몇층|어디)|(?:어디|몇층).*노트북존/,
       "삼성학술정보관 2층에 노트북존이 있습니다. 1층 컴넷의 노트북 열람석도 이용할 수 있습니다. 운영 변경은 학술정보관 공지를 확인하세요.",
       ["48"], [libraryHours, libraryGuide], isLibrary],
@@ -73,8 +64,8 @@ const StudentSearch = (() => {
       "봉룡학사 안내에 따르면 신관 식당은 기숙사에 살지 않는 학생도 이용할 수 있습니다. 신관 지하 1층에 있습니다. 지관 식당은 지관 사생 대상입니다.",
       ["98"], [dorm, hours]],
     [/^(?=.*학식)(?=.*공식)(?=.*긱식)/,
-      "학식은 학생회관 1층 행단골, 공식은 제2공학관 26동 지하 1층 해오름, 긱식은 신관기숙사 지하 1층 식당을 가리킵니다.",
-      ["03", "26", "98"], [dining, hours, ["자과캠 새내기 안내 글", "https://orbi.kr/00071430772"]]],
+      "자과캠에서 학식은 학생회관 1층 행단골, 공식은 제2공학관 26동 지하 1층 해오름을 가리킵니다. 긱식은 기숙사 식당으로 신관과 지관에 각각 지하 1층 식당이 있습니다. 봉룡학사 안내상 신관은 비사생도 이용할 수 있고 지관은 지관 사생 대상입니다.",
+      ["03", "26", "98", "95"], [dining, hours, singwanDining, jigwanDining, dorm]],
     [/(?:충전기|보조배터리).*(?:대여|빌리|빌릴|빌려)|(?:대여|빌리|빌릴|빌려).*(?:충전기|보조배터리)/,
       "총학생회 도입 공지에는 학생회관 입구에 충전돼지 보조배터리 대여기가 안내돼 있습니다. 현재 기기 설치 여부와 재고는 현장 또는 서비스 앱에서 확인하세요.",
       ["03"], [["자과캠 보조배터리 도입 공지", "https://student.skku.edu/student/notice3.do?articleNo=44797&mode=view"]], /학생회관/],
@@ -115,6 +106,33 @@ const StudentSearch = (() => {
     const label = building.floors[floor].label;
     return answer(building.name + " " + label + " 도면에 확인된 화장실을 표시했습니다.", [building], [],
       {floorView: {building, floor, feature: "restroom"}});
+  }
+
+  function findFloorRoom(question) {
+    if (!/도면|층별/.test(question)) return null;
+    const numbers = new Set(question.match(/(?<![\da-z])(?:\d{2}b\d{2,4}|\d{5,})[a-z]?(?![\da-z])/g));
+    if (numbers.size !== 1) return null;
+    const matches = facilityRows.filter(place => place.room && numbers.has(normalize(place.room)));
+    if (matches.length !== 1) return null;
+    const [place] = matches;
+    const building = buildings.get(place.building);
+    const floor = building?.floors?.[place.floor];
+    const plan = floor?.plans.map(photo => FloorPlan.resolve(building.id, place.floor, photo, true))
+      .find(layout => layout?.schematic);
+    const marker = plan?.features.some(item => item.kind === "room" && item.id === place.room);
+    if (!floor) return null;
+    const location = building.name + " " + floor.label + " " + place.room + "호";
+    const message = marker ? location + "를 도면에 표시했습니다." : location + "입니다. 도면에 호실 위치가 등록되어 있지 않습니다.";
+    return answer(message, [place], [], plan ? {floorView: {place}} : {});
+  }
+
+  function umbrellaHours() {
+    const parts = new Intl.DateTimeFormat("ko-KR", {timeZone: "Asia/Seoul", weekday: "short",
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23"}).formatToParts(new Date());
+    const {weekday, hour, minute} = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    const scheduled = weekday !== "토" && weekday !== "일" && Number(hour) >= 12 && Number(hour) < 15;
+    const comparison = scheduled ? "평일 운영 시간대입니다." : "평일 운영 시간대가 아닙니다.";
+    return " 한국시간 " + weekday + "요일 " + hour + ":" + minute + " 기준 " + comparison;
   }
 
   function routePlaces(fragment, byNumber) {
@@ -212,8 +230,8 @@ const StudentSearch = (() => {
     }
     if (diningAlias === "공식") return answer("자과캠에서 ‘공식’은 공대 식당인 해오름을 뜻합니다. 제2공학관 26동 지하 1층에 있습니다.",
       [byNumber.get("26")], [dining, schoolMenus], {showPins:true});
-    if (diningAlias === "긱식") return answer("긱식은 기숙사 식당을 줄여 부르는 말입니다. 봉룡학사에는 신관 식당과 지관 식당이 있습니다.",
-      [byNumber.get("98"), byNumber.get("95")], [dorm, hours], {showPins:true});
+    if (diningAlias === "긱식") return answer("긱식은 기숙사 식당을 줄여 부르는 말입니다. 봉룡학사 신관과 지관에 각각 지하 1층 식당이 있습니다.",
+      [byNumber.get("98"), byNumber.get("95")], [singwanDining, jigwanDining], {showPins:true});
     if (/(?:후문|서문)/.test(question) && /채식|비건|할랄/.test(question) && /식당|먹/.test(question)) {
       const place = foodRows.find(row => row.name === "벨라튀니지");
       if (place?.point) {
@@ -233,14 +251,15 @@ const StudentSearch = (() => {
       if (group.length) return answer("벤젠고리는 기초학문관 51동과 생명공학관 61동·62동을 가리키는 별칭입니다.",
         group, [], {showPins: true});
     }
-    const floor = findFloorRestrooms(question, byNumber);
+    const floor = findFloorRoom(question) || findFloorRestrooms(question, byNumber);
     if (floor) return floor;
     const walk = walkingQuestion(question, byNumber);
     if (walk) return walk;
     const entry = guides.find(([pattern, , , , context]) => pattern.test(question) && (!context || context.test(question)));
     if (!entry) return null;
     const [, message, ids, sources] = entry;
-    return answer(message, ids.map(id => byNumber.get(id) || facilityRows.find(place => place.room === id)), sources);
+    const schedule = ids.includes("03210") && /지금|현재|문열|열었|열려|빌릴수있|대여가능/.test(question) ? umbrellaHours() : "";
+    return answer(message + schedule, ids.map(id => byNumber.get(id) || facilityRows.find(place => place.room === id)), sources);
   }
 
   function mealOrigins(text, byNumber) {

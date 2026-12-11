@@ -273,8 +273,12 @@ function clearDetail() {
 
 function restaurantLocation(place) {
   const detail = [];
-  if (place.point) detail.push((place.meters === undefined ? formatDistance(map.distance(state.origin, place.point)) :
-    formatDistance(place.meters)) + " · 기준점에서 직선");
+  if (place.point) {
+    const hasCatalogDistance = Number.isFinite(place.catalog_distance_m);
+    const meters = hasCatalogDistance ? place.catalog_distance_m : (place.meters ?? map.distance(state.origin, place.point));
+    const origin = hasCatalogDistance && place.catalog_distance_origin || "기준점";
+    detail.push(formatDistance(meters) + " · " + origin + "에서 직선");
+  }
   else detail.push("지도 위치 미확인");
   if (["osm_road_address", "business_register_address", "corroborated_road_address"].includes(place.location)) {
     detail.push("도로명주소 기준 위치");
@@ -406,8 +410,9 @@ function resultButton(place) {
   const subtitle = html("span", place.kind === "restaurant" ? (place.address || restaurantLocation(place)) :
     facilityLocation(place), "result-context");
   const low = place.kind === "restaurant" && place.prices.length ? Math.min(...place.prices) : null;
+  const priceLabel = place.list_price ?? (low !== null ? formatPrice(low) + "부터" : "");
   const info = place.kind === "restaurant" ? html("span", [restaurantLocation(place),
-    low !== null ? formatPrice(low) + "부터" : ""].filter(Boolean).join(" · "), "result-distance") : null;
+    priceLabel].filter(Boolean).join(" · "), "result-distance") : null;
   button.append(title, tag, subtitle);
   if (info) button.append(info);
   if (place.meal_estimate) button.append(html("span", "이동·식사 " + place.meal_estimate.total_minutes + "분 예상", "result-context"));
@@ -549,7 +554,7 @@ function render() {
   $("facility-quick").hidden = state.mode !== "facility";
   $("restaurant-filters").hidden = !foodMode;
   $("toggle-restaurant-filters").hidden = !foodMode;
-  $("place-query").placeholder = $("ai-search").checked ? "질문 입력" : foodMode ? "식당·메뉴 검색" : "시설·호실 검색";
+  $("place-query").placeholder = $("ai-search").checked ? "질문 입력" : foodMode ? "식당·메뉴 검색" : "시설·호실·셔틀 검색";
   $("place-query").setAttribute("aria-label", foodMode ? "식당 검색어" : "시설 검색어");
   $("results-title").textContent = tourMode ? "신입생 캠퍼스 첫걸음" : foodMode ? (state.area ? "현 지도 식당" : "주변 식당") :
     (state.query ? "시설 검색 결과" : "교내 건물");
@@ -948,7 +953,7 @@ $("place-search").onsubmit = event => {
   clearDetail();
   render();
   if ($("ai-search").checked && !$("ai-search").disabled) window.VisitorTools?.searchAI();
-  else window.VisitorTools?.applyMealFilters();
+  else if (!window.VisitorTools?.searchCampusAdvisory()) window.VisitorTools?.applyMealFilters();
 };
 $("ai-search").onchange = () => {
   window.VisitorTools?.cancelSearch();

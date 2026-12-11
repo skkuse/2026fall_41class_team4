@@ -1,7 +1,7 @@
 """Read-only restaurant operations over the registered catalog."""
 
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 import re
 import unicodedata
 
@@ -133,6 +133,24 @@ def model_catalog_query(value, price):
     return CatalogQuery(**{**value,"weekdays":tuple(weekdays),"price":price})
 
 
+def restaurant_scope(raw):
+    if re.search(r"교외|학교(?:근처|주변|밖|앞)|캠퍼스(?:근처|주변|밖|앞)|자과캠(?:근처|주변|밖|앞)", raw):
+        return "outside"
+    if "행단골" in raw:
+        return "haengdangol"
+    if "해오름" in raw:
+        return "haeeoreum"
+    if "구시재" in raw:
+        return "gusijae"
+    if re.search(r"더에스라운지|(?:the)?slounge|에스라운지", raw):
+        return "s_lounge"
+    if re.search(r"학생회관(?!근처|주변|에서출발|부터)", raw):
+        return "student_hall"
+    if re.search(r"교내|학교안|캠퍼스안|자과캠내|학식|학교식당|학생식당|기숙사식당", raw):
+        return "campus"
+    return "all"
+
+
 def catalog_query(text, previous, normalize, parse_budget):
     raw = normalize(text)
     previous = normalize(previous or "")
@@ -144,9 +162,8 @@ def catalog_query(text, previous, normalize, parse_budget):
         return CatalogQuery("needs_context", "all")
     if follows and re.search(r"최저가|제일싸|가장저렴", raw):
         dish = re.search(r"돈가스|돈까스|돈카츠|국밥|마라탕|짜장면|자장면|국수|김밥", previous)
-        return CatalogQuery("cheapest", "all", dish=dish[0] if dish else "") if dish else CatalogQuery("needs_context", "all")
-    scope = ("haengdangol" if "행단골" in raw else "haeeoreum" if "해오름" in raw else
-             "student_hall" if "학생회관" in raw else "campus" if re.search(r"교내|학교안|자과캠내", raw) else "all")
+        return CatalogQuery("cheapest", restaurant_scope(previous), dish=dish[0]) if dish else CatalogQuery("needs_context", "all")
+    scope = restaurant_scope(raw)
     dining = bool(re.search(r"식당|카페|밥|메뉴|한식집|고깃집|혼밥|해오름|행단골|먹|맛집|폐점|라스트오더|마라탕|돈[가까]스", raw))
     if not dining:
         return None
@@ -183,13 +200,13 @@ def catalog_query(text, previous, normalize, parse_budget):
         op = "closed_at"
     elif time is not None and re.search(r"영업|문연|열려|여는", raw):
         op = "open_at"
-    elif scope in {"haengdangol", "haeeoreum", "student_hall"} and re.search(r"몇시까지|운영시간|영업시간|마감시간|폐점", raw):
+    elif scope in {"haengdangol", "haeeoreum", "gusijae", "s_lounge", "student_hall"} and re.search(r"몇시까지|운영시간|영업시간|마감시간|폐점", raw):
         op = "schedule"
-    elif scope == "all" and re.search(r"두번째|2번째", raw) and "가까" in raw:
+    elif scope in {"all", "outside", "campus"} and re.search(r"두번째|2번째", raw) and "가까" in raw:
         op = "nearest_second"
-    elif scope == "all" and re.search(r"공학관|[12]공|2[1-7]동", raw) and re.search(r"제일가까|가장가까", raw):
+    elif scope in {"all", "outside", "campus"} and re.search(r"공학관|[12]공|2[1-7]동", raw) and re.search(r"제일가까|가장가까", raw):
         op = "nearest_origin"
-    elif scope == "all" and category == "cafe" and re.search(r"북문|정문|북서문|후문|서문", raw):
+    elif scope in {"all", "outside", "campus"} and category == "cafe" and re.search(r"북문|정문|북서문|후문|서문", raw):
         op = "near_cafe"
     elif "혼밥" in raw:
         op = "solo"
@@ -199,23 +216,25 @@ def catalog_query(text, previous, normalize, parse_budget):
         op = "mild"
     elif re.search(r"국물(?:있는|요리|음식)", raw):
         op = "soup"
-    elif re.search(r"최저가|가장저렴|제일싼", raw) and scope != "all":
+    elif re.search(r"최저가|가장저렴|제일싼", raw) and scope not in {"all", "outside"}:
         op = "cheapest"
-    elif scope != "all" and re.search(r"몇개|개수|봐야할갯수", raw) and "메뉴" in raw:
+    elif scope not in {"all", "outside"} and re.search(r"몇개|개수|봐야할갯수", raw) and "메뉴" in raw:
         op = "count"
-    elif scope != "all" and "평균" in raw and "가격" in raw:
+    elif scope not in {"all", "outside"} and "평균" in raw and "가격" in raw:
         op = "average"
-    elif scope != "all" and re.search(r"오름차순|낮은순|저렴한순|싼순", raw) and "메뉴" in raw:
+    elif scope not in {"all", "outside"} and re.search(r"오름차순|낮은순|저렴한순|싼순", raw) and "메뉴" in raw:
         op = "ascending"
-    elif scope != "all" and "층별" in raw:
+    elif scope not in {"all", "outside"} and "층별" in raw:
         op = "group_floors"
-    elif scope != "all" and re.search(r"메뉴|가격", raw):
+    elif scope not in {"all", "outside"} and re.search(r"메뉴|가격", raw) and not re.search(r"추천|골라", raw):
         op = ("budget" if price is not None else "table" if "표로" in raw else
               "names" if "이름만" in raw else "price" if "가격" in raw else "menu")
     elif scope == "haengdangol" and re.search(r"어디|위치", raw):
         op = "location"
     elif scope in {"haengdangol", "student_hall"} and re.search(r"식당|매장", raw):
         op = "vendors"
+        if not category and "식당" in raw:
+            category = "dining"
     elif price is not None and re.search(r"먹을수|먹을만|먹을곳|식사할", raw) and not re.search(r"\d+분|시간", raw):
         op = "budget"
     elif re.search(r"가는길|길찾기", raw) and re.search(r"마라탕|국밥|돈[가까]스|김밥", raw):
@@ -228,22 +247,30 @@ def catalog_query(text, previous, normalize, parse_budget):
                         landmark=gate[0] if gate else "")
 
 
+def resolve_catalog_query(text, previous, normalize, parse_budget, intent):
+    """Keep explicit catalog operations and constraints when the model disagrees."""
+    query = catalog_query(text, previous, normalize, parse_budget)
+    if query is not None:
+        return query, "registered-rules"
+    if intent:
+        query = model_catalog_query(intent.get("catalog"), intent.get("max_price"))
+        if query is not None:
+            return query, "openai"
+    return None, "registered-rules"
+
+
 def scope_places(places, query, category):
     for place in places:
-        name, address, kind = place["name"], place.get("address") or "", place["category"]
+        name, kind = place["name"], place["category"]
         if category and kind != category:
             continue
         if query.store_name and query.store_name != name:
             continue
-        if query.scope == "campus" and not place["is_on_campus"]:
-            continue
-        if query.scope == "student_hall" and (not place["is_on_campus"] or "학생회관" not in address):
-            continue
-        if query.scope == "haengdangol" and not name.startswith("행단골("):
-            continue
-        if query.scope == "haeeoreum" and name != "해오름식당":
+        if not restaurant_in_scope(place, query.scope):
             continue
         if query.category == "cafe" and not CAFES.search(kind):
+            continue
+        if query.category == "dining" and CAFES.search(kind):
             continue
         if query.category == "korean" and kind not in {"한식", "국밥"}:
             continue
@@ -253,6 +280,24 @@ def scope_places(places, query, category):
                                "nearest_origin", "nearest_second", "solo"} and not query.category and CAFES.search(kind):
             continue
         yield place
+
+
+def restaurant_in_scope(place, scope):
+    if scope == "outside":
+        return not place["is_on_campus"]
+    if scope == "campus":
+        return bool(place["is_on_campus"])
+    if scope == "student_hall":
+        return bool(place["is_on_campus"]) and "학생회관" in (place.get("address") or "")
+    if scope == "haengdangol":
+        return place["name"].startswith("행단골(")
+    if scope == "haeeoreum":
+        return place["name"] == "해오름식당"
+    if scope == "gusijae":
+        return place["name"] == "구시재식당"
+    if scope == "s_lounge":
+        return place["name"].startswith("THE S LOUNGE(")
+    return True
 
 
 def schedule_text(schedule):
@@ -289,7 +334,7 @@ def analyze_schedule(places, query, now):
     op = query.operation
     schedules = [(place, [(day, registered_hours(place.get("operating_hours"), day))
                           for day in weekdays_from(now, query.weekdays)]) for place in places]
-    source = (SCHEDULE_SOURCE,) if query.scope in {"haengdangol", "haeeoreum", "campus"} else ()
+    source = (SCHEDULE_SOURCE,) if query.scope in {"haengdangol", "haeeoreum", "gusijae", "s_lounge", "campus", "student_hall"} else ()
     if op == "schedule":
         rows = []
         for restaurant, days in schedules:
@@ -319,7 +364,7 @@ def analyze_schedule(places, query, now):
 
     minute = query.minute
     status = set()
-    near_order = {}
+    unconfirmed_order = {}
     matches, rows = [], []
     for place, days in schedules:
         selected = []
@@ -331,6 +376,23 @@ def analyze_schedule(places, query, now):
         for day, schedule in days:
             if schedule is None:
                 status.add(place["id"])
+            if minute is not None and op in {"open_at", "order_at"}:
+                previous_day = day - timedelta(days=1)
+                previous = registered_hours(place.get("operating_hours"), previous_day)
+                weekday = DAYS[day.weekday()]
+                choices = ((weekday, schedule, minute),
+                           (f"{weekday}({DAYS[previous_day.weekday()]}요일부터)", previous, minute + 1440))
+                active = [(label, candidate, at) for label, candidate, at in choices
+                          if candidate and candidate.covers(at)]
+                confirmed = [(label, candidate) for label, candidate, at in active
+                             if op == "open_at" or candidate.order_status(at) is True]
+                if confirmed:
+                    selected.append(confirmed[0])
+                elif op == "order_at" and any(candidate.order_status(at) is None for _, candidate, at in active):
+                    label, candidate, _ = next((item for item in active if item[1].order_status(item[2]) is None))
+                    unconfirmed_order.setdefault(place["id"], (place, {}))[1].setdefault(schedule_text(candidate), []).append(label)
+                continue
+            if schedule is None:
                 continue
             if op == "weekend" and schedule.spans:
                 selected.append((DAYS[day.weekday()], schedule))
@@ -340,15 +402,7 @@ def analyze_schedule(places, query, now):
                 selected.append((DAYS[day.weekday()], schedule))
             if op == "last_order" and any(order % 1440 == minute for order in schedule.last_orders):
                 selected.append((DAYS[day.weekday()], schedule))
-            if op == "order_at":
-                decision = schedule.order_status(minute)
-                if decision:
-                    selected.append((DAYS[day.weekday()], schedule))
-                elif decision is None:
-                    near_order[place["id"]] = place
             if op == "after" and any(end > minute and end > start for start, end in schedule.spans):
-                selected.append((DAYS[day.weekday()], schedule))
-            if op == "open_at" and schedule.covers(minute):
                 selected.append((DAYS[day.weekday()], schedule))
         if not selected:
             continue
@@ -366,16 +420,31 @@ def analyze_schedule(places, query, now):
               "order_at":f"{display_clock(minute or 0)}에 영업하며 라스트오더가 지나지 않은 식당"}
     if matches:
         summary = f"{labels[op]} {len(matches)}곳입니다. "
-    elif op == "order_at" and near_order:
-        summary = f"해당 시각에 영업하는 한식 후보 {len(near_order)}곳에서 주문 마감 시각은 확인되지 않았습니다. "
+    elif op == "open_at" and query.scope == "campus":
+        summary = f"교내에서 {display_clock(minute or 0)}에 영업하는 등록 식당은 없습니다. "
+        if minute is not None and minute < 6 * 60 and not query.weekdays:
+            starts = ((datetime.combine(day, time.min, now.tzinfo) + timedelta(minutes=start), place["name"])
+                      for place, days in schedules for day, schedule in days if schedule for start, _ in schedule.spans
+                      if (datetime.combine(day, time.min, now.tzinfo) + timedelta(minutes=start)) >= now)
+            if next_start := min(starts, default=None):
+                start_at, name = next_start
+                summary += f"조회 시점 이후 가장 이른 등록 시작은 {name} {start_at:%m-%d %H:%M}입니다. "
     else:
         summary = f"{labels[op]}을 확인하지 못했습니다. "
+    columns = ("식당", "요일", "등록 운영시간")
+    if op == "order_at":
+        columns += ("주문 마감 확인",)
+        rows = [row + ["확인"] for row in rows]
+        if unconfirmed_order:
+            summary += f"해당 시각에 영업하지만 주문 마감이 미등록인 후보는 {len(unconfirmed_order)}곳입니다. "
+            rows.extend([place["name"], "·".join(labels), hours, "미등록"]
+                        for place, groups in unconfirmed_order.values() for hours, labels in groups.items())
     if op in {"last_order", "order_at"}:
         summary += "주문 마감이 기록된 매장만 주문 가능 여부를 확인했습니다. "
     if status:
         summary += f"요일별 운영 기록이 비어 있는 매장도 {len(status)}곳 있습니다. "
-    return answer_data(summary + REGISTERED, matches or near_order.values(), ("식당","요일","등록 운영시간"),
-                       rows, source)
+    results = matches or [place for place, _ in unconfirmed_order.values()]
+    return answer_data(summary + REGISTERED, results, columns, rows, source)
 
 
 def catalog_answer(places, query, now, normalize, canonical_dish, origin, *, origin_name="", category="", location=None):
@@ -398,6 +467,22 @@ def catalog_answer(places, query, now, normalize, canonical_dish, origin, *, ori
         rows = rows[:query.limit] if query.limit is not None else rows
         if not rows:
             return answer_data("요청하신 건물에서 조건과 일치하는 등록 식당을 찾지 못했습니다.")
+        if op == "vendors" and query.scope == "student_hall" and query.category == "dining" and query.limit is not None:
+            table = []
+            for place in rows:
+                menus = (sale_menu(menu, place, canonical_dish, meal_only=True) for menu in place["menus"]
+                         if priority(canonical_dish(menu["name"]), "meal"))
+                menu = min((menu for menu in menus if menu), key=lambda item: (item["price"], item["name"]), default=None)
+                if menu:
+                    price = menu.get("price_label") or f"{menu['price']:,}원"
+                    place.update(matching_menu=[menu], recommendation_reason=f"{menu['name']} · {price}",
+                                 list_price=price)
+                else:
+                    place["list_price"] = ""
+                table.append([floor_label(place), place["name"], place["category"],
+                              place.get("recommendation_reason", "대표 식사 메뉴와 가격 미등록")])
+            return answer_data(f"학생회관에 있는 등록 식당 {len(rows)}곳입니다.", rows,
+                               ("층", "식당", "종류", "등록 식사 메뉴와 가격"), table)
         summary = f"등록 식당 {total}곳을 층별로 정리했습니다." if op == "group_floors" else f"조건에 맞는 등록 식당 {len(rows)}곳입니다."
         return answer_data(summary, rows, ("층","식당","종류"),
                            ([floor_label(p),p["name"],p["category"]] for p in rows))
@@ -410,7 +495,7 @@ def catalog_answer(places, query, now, normalize, canonical_dish, origin, *, ori
                       key=lambda p: (from_point(p, point), p["name"], p["id"]))
 
     if op in {"nearest_second","nearest_origin","near_cafe"}:
-        point = location or origin
+        point = location if query.landmark else origin
         ranked = nearby(places, point)
         label = query.landmark or origin_name or "삼성학술정보관"
         if op == "near_cafe":
@@ -427,8 +512,9 @@ def catalog_answer(places, query, now, normalize, canonical_dish, origin, *, ori
             summary += " 거리가 같으면 매장명 순으로 정렬했습니다."
         if op == "near_cafe":
             summary += " 기준점에서 400m 이내입니다."
-        return answer_data(summary, ranked, ("장소","직선거리"),
-                           ([p["name"],f"{round(from_point(p, point))}m"] for p in ranked))
+        measured = [{**p, "catalog_distance_m": from_point(p, point), "catalog_distance_origin": label} for p in ranked]
+        return answer_data(summary, measured, ("장소","직선거리"),
+                           ([p["name"],f"{round(p['catalog_distance_m'])}m"] for p in measured))
     if op == "group":
         ranked = nearby(places, origin)[:8]
         return answer_data("등록 업종·상호에서 찾은 고깃집 후보입니다. 6인 좌석, 예약 가능 여부는 매장에 확인해야 합니다.",
@@ -480,7 +566,7 @@ def catalog_answer(places, query, now, normalize, canonical_dish, origin, *, ori
     for place, menu in entries:
         chosen[place["id"]] = place
         chosen_menus.setdefault(place["id"], menu)
-    if op in {"budget","solo","soup","directions"} and query.scope == "all":
+    if op in {"budget","solo","soup","directions"} and query.scope in {"all", "outside"}:
         chosen = dict(list(chosen.items())[:12])
         entries = [(p,chosen_menus[k]) for k,p in chosen.items()]
     for identifier, p in chosen.items():
