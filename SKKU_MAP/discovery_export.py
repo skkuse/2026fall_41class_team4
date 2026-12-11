@@ -7,7 +7,6 @@ import csv
 import json
 from pathlib import Path
 import sqlite3
-import xml.etree.ElementTree as ET
 
 from data.building_introductions import building_introductions
 from campus_dining import cafeteria_choices
@@ -15,57 +14,10 @@ from visitor_catalog import known_unconfirmed_price, sale_menu
 
 
 HERE = Path(__file__).resolve().parent
-MAP_SOURCE = HERE / "data" / "sources" / "campus-bbox.osm"
-ROAD_CLASS = {
-    **dict.fromkeys(("primary", "secondary", "trunk", "primary_link", "secondary_link"), "main"),
-    **dict.fromkeys(("tertiary", "tertiary_link", "residential", "unclassified", "living_street", "service"), "street"),
-    **dict.fromkeys(("pedestrian", "footway", "path", "cycleway", "steps"), "walk"),
-}
-
-
 @lru_cache(maxsize=1)
 def map_geometry():
-    root = ET.parse(MAP_SOURCE).getroot()
-    nodes = {node.get("id"): [round(float(node.get("lon")), 6), round(float(node.get("lat")), 6)]
-             for node in root.findall("node")}
-    features, labels = [], []
-    named_streets = {}
-    for way in root.findall("way"):
-        tags = {tag.get("k"): tag.get("v") for tag in way.findall("tag")}
-        ids = [nd.get("ref") for nd in way.findall("nd")]
-        if len(ids) < 2 or any(ref not in nodes for ref in ids):
-            continue
-        line = [nodes[ref] for ref in ids]
-        closed = len(ids) >= 4 and ids[0] == ids[-1]
-        kind = ROAD_CLASS.get(tags.get("highway"))
-        if tags.get("railway") == "rail":
-            kind = "rail"
-        elif closed and tags.get("natural") == "water":
-            kind = "water"
-        elif closed and (tags.get("leisure") in {"park", "garden", "pitch"} or
-                         tags.get("landuse") in {"grass", "forest"} or tags.get("natural") == "wood"):
-            kind = "green"
-        elif not kind and closed and tags.get("building"):
-            kind = "building"
-        if kind:
-            area = kind in {"building", "green", "water"}
-            features.append({"type": "Feature", "properties": {"kind": kind},
-                             "geometry": {"type": "Polygon" if area else "LineString",
-                                          "coordinates": [line] if area else line}})
-        name = tags.get("name:ko") or tags.get("name")
-        if name and kind in {"main", "street"} and name in {"덕영대로", "서부로", "율전로", "천천로", "화산로"}:
-            length = sum((a[0] - b[0])**2 + (a[1] - b[1])**2 for a, b in zip(line, line[1:]))
-            if name not in named_streets or length > named_streets[name][0]:
-                lon, lat = line[len(line) // 2]
-                named_streets[name] = (length, [lat, lon])
-    for node in root.findall("node"):
-        tags = {tag.get("k"): tag.get("v") for tag in node.findall("tag")}
-        name = tags.get("name:ko") or tags.get("name")
-        if name and tags.get("railway") in {"station", "halt"}:
-            lon, lat = nodes[node.get("id")]
-            labels.append({"name": name, "point": [lat, lon], "kind": "station"})
-    labels.extend({"name": name, "point": value[1], "kind": "street"} for name, value in named_streets.items())
-    return {"type": "FeatureCollection", "features": features}, labels
+    values = json.loads((HERE / "data/map_geometry.json").read_text(encoding="utf-8"))
+    return values["neighborhood"], values["labels"]
 
 
 def checked_address_labels(folder):

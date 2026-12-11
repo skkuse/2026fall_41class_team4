@@ -2,16 +2,23 @@
 
 from collections import defaultdict
 from dataclasses import asdict, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from difflib import SequenceMatcher
 import math
 import re
 import unicodedata
 
 from routing import KST
+from campus_advisory import campus_advisory_result
 from data.campus_guides import get_guide, guide_key
+from data.engineering_walk import ENGINEERING_REAR_ENTRANCES
+from data.floor_links import segment_endpoints
+from data.indoor_connections import (ACCESSIBLE_RESTROOM_BUILDINGS, ACCESSIBLE_RESTROOM_SOURCE, BRIDGE_SOURCES,
+                                    ENGINEERING_ENTRANCE_SOURCE, LIBRARY_ENTRANCE_GUIDE, LIBRARY_ENTRANCE_SOURCES,
+                                    SCIENCE_BUILDINGS, engineering_bridge, passage_guide)
 from data.restaurant_distance import distance
 from meal_context import DIET_LABEL, EXTRAS, preference as meal_preference, priority as meal_priority
+from restaurant_hours import active_hours
 
 from visitor_repository import (DATABASE, ROOT, building_places, campus_map, dataset,
                                 facility_places, get_place, open_database, restaurant_places)
@@ -22,7 +29,8 @@ from visitor_ai import (AI_CONFIG, AI_TIME_BUDGET, AIUnavailable, ai_status,
 from meal_duration import EXPLICIT_TOTAL, ONE_WAY, ROUND_TRIP, TRAVEL_ONLY, normalize_meal_times, parse_time_fields
 from meal_search import MAX_MINUTES, MealForm, MealInputError, NamedOrigin, Point, estimate_meal, in_time_budget, parse_meal_form
 from search import SearchQuery, matching_menus, normalize, parse_menu_budget, prepare_search
-from visitor_catalog import CatalogQuery, catalog_answer, catalog_query, model_catalog_query, sale_menu
+from visitor_catalog import (CatalogQuery, catalog_answer, resolve_catalog_query,
+                             restaurant_in_scope, restaurant_scope, sale_menu)
 
 
 TOUR = (
@@ -53,6 +61,12 @@ TOUR = (
 )
 SUGGESTED_FACILITIES = ("복사실", "일반자료실", "PC실", "편의점", "우체국", "분실물센터")
 SUGGESTION_QUERIES = {"추천", "추천해줘", "추천해주세요", "시설추천", "교내시설추천", "식당추천", "주변식당추천", "근처식당추천"}
+CASUAL_MEAL = re.compile(
+    r"(?:(?:학교|캠퍼스|자과캠)(?:주변|근처|앞|밖)(?:에서|의)?|교내(?:에서)?|학교안(?:에서)?|주변|근처|교외(?:에서)?|"
+    r"(?:행단골|해오름|구시재)(?:식당)?(?:에서|의)?|(?:the)?slounge(?:에서|의)?)?"
+    r"(?:아무(?:식당|음식점|밥집)(?:이나|나)?|식당|밥집|메뉴|밥(?:메뉴|집)?|식사(?:메뉴)?|학식)(?:를|을)?"
+    r"(?:추천|골라)(?:해줘|해주세요|해줄래|줘|주세요|줄래)?[?!.]*"
+)
 KOREAN_THOUSANDS = {name: str(number) for number, name in enumerate("일이삼사오육칠팔구", 1)}
 SPOKEN_PREFIX = re.compile(r"^(?:어디(?:에서|서)|(?:가까운|주변|근처)\s+(?=\S))\s*")
 SPOKEN_SUFFIX = re.compile(r"\s*(?:어디(?:에서|서)?\s*(?:먹(?:을까|지|어요|나요))?|할\s*수\s*있(?:어|나요|을까|어요)|먹(?:을까|지|어요|나요)|추천해\s*주세?요)\s*[?!。.]?$")
@@ -250,7 +264,8 @@ def facility_target(db, question, term, target):
     return (anchor if building_only else residual), names[anchor], rooms, building_only
 
 
-def rank_places(db, query, plan, meal_form, category, suggest, *, target="general", meal_style="", store_term=""):
+def rank_places(db, query, plan, meal_form, category, suggest, *, target="general", meal_style="", store_term="",
+                restaurant_area="all"):
     kind = query.kind
     place_rows = restaurant_places(db) if kind == "restaurant" else facility_places(db)
     origin = meal_origin(db, plan.origin) if plan else None
@@ -283,6 +298,8 @@ def rank_places(db, query, plan, meal_form, category, suggest, *, target="genera
     exact, similar = [], []
     for place in place_rows:
         if category and place["category"] != category:
+            continue
+        if kind == "restaurant" and not restaurant_in_scope(place, restaurant_area):
             continue
         if kind == "facility":
             building_id = place["id"] if place["kind"] == "building" else place["building_id"]
@@ -478,8 +495,7 @@ def restaurant_catalog_result(db, request, text, kind, category, intent=None):
     def parse_budget(question):
         return parse_menu_budget(normalize_menu_prices(question))
 
-    query = (model_catalog_query(intent.get("catalog"), intent.get("max_price")) if intent
-             else catalog_query(text, previous, normalize, parse_budget))
+    query, interpreted_by = resolve_catalog_query(text, previous, normalize, parse_budget, intent)
     raw = normalize(text)
     if query is None and not intent and re.search(r"영업시간|운영시간|몇시까지|닫는시간|마감시간", raw):
         store = max((name for name, in db.execute("SELECT DISTINCT name FROM restaurants")
@@ -488,8 +504,13 @@ def restaurant_catalog_result(db, request, text, kind, category, intent=None):
             query = CatalogQuery("schedule", "all", store_name=store)
     if query is None:
         return None
-    if query.operation == "budget" and query.scope == "all" and (dish := requested_menu(db, text, "", "general")):
+    area = restaurant_scope(raw)
+    if area == "all" and query.scope in {"haengdangol", "haeeoreum", "student_hall", "campus"}:
+        area = query.scope if interpreted_by == "registered-rules" else "all"
+    if query.operation == "budget" and area in {"all", "outside"} and (dish := requested_menu(db, text, "", "general")):
         query = replace(query, dish=dish)
+    if not query.store_name:
+        query = replace(query, scope="outside" if area == "all" else area)
     form = parse_meal_form(parse_time_fields(request.get("meal", {}))) if kind == "restaurant" else MealForm()
     if form.max_price is not None:
         price = form.max_price if query.price is None else min(query.price, form.max_price)
@@ -513,9 +534,11 @@ def restaurant_catalog_result(db, request, text, kind, category, intent=None):
     rows = [] if query.operation in {"needs_context", "nutrition", "partner"} else restaurant_places(db)
     places, answer = catalog_answer(rows, query, datetime.now(KST), normalize, canonical_dish, origin,
                                    origin_name=origin_name, category=category, location=location)
+    if query.scope == "outside" and query.operation not in {"needs_context", "nutrition", "partner"}:
+        answer["text"] += "\n교외 식당 기준입니다."
     return {"query": asdict(SearchQuery("restaurant", text.strip(), query.dish, query.price)),
             "analysis": {"source":"catalog", "operation":query.operation, "fallback_reason":None,
-                         "interpreted_by":"openai" if intent else "registered-rules"},
+                         "interpreted_by":interpreted_by},
             "match_type":"exact" if places else "empty", "places":places, "relaxed_conditions":[],
             "message":"", "answer":answer}
 
@@ -532,49 +555,228 @@ def scoped_facility_keyword(text):
     return ""
 
 
-def named_walking_result(db, text):
+def engineering_rear_wing(text):
+    match = re.search(r"(25)동(?:의)?(?:후문|뒷문)", text)
+    return match[1] if match else None
+
+
+def named_walking_result(db, text, proposed=None):
     raw = normalize(text)
-    match = re.match(r"^(.+?)에서(.+)", raw)
-    if not match or re.search(r"휠체어|계단|엘리베이터|셔틀|식당|먹고", raw):
+    campus_question = re.sub(r"^(?:성균관대학교|성균관대)?(?:자연과학캠퍼스|자과캠)", "", raw)
+    match = re.match(r"^(.+?)에서(.+)", campus_question)
+    if (not match and not proposed) or re.search(r"휠체어|계단|엘리베이터|셔틀|식당|먹고", raw):
         return None
-    if not re.search(r"도보|경로|빠른길|가는길|걸어서|비(?:를|가)?안맞", raw):
-        return None
+    rain = re.search(r"우천|비(?:가)?오|비(?:를|가)?안맞", raw)
+    explicit = rain or re.search(r"도보|경로|길안내|길찾기|빠른길|가는길|걸어서|어떻게가|통로|구름다리|실내|이어|연결|후문|뒷문|이동", raw)
     buildings = building_places(db)
 
-    def matches(fragment):
+    def matches(fragment, allow_suffix=False, require_in_question=False):
         scored = []
         for place in buildings:
-            names = [place["name"], re.sub(r"\d{2}동$", "", place["name"]), *place["aliases"]]
+            bare_name = re.sub(r"\d{2}동$", "", place["name"])
+            names = [place["name"], bare_name, *place["aliases"]]
+            if re.fullmatch(r"제[12]과학관", bare_name):
+                names.append(bare_name.removeprefix("제"))
             if place["building_no"]:
                 names.append(place["building_no"] + "동")
-            length = max((len(key) for name in names if len(key := normalize(name)) > 1 and fragment.startswith(key)),
-                         default=0)
+            length = max((len(key) for name in names if len(key := normalize(name)) > 1
+                          and (fragment.startswith(key) if allow_suffix else fragment == key)
+                          and (not require_in_question or key in raw)), default=0)
             if length and place["node_id"] is not None:
                 scored.append((length, place))
         longest = max((length for length, _ in scored), default=0)
         return [place for length, place in scored if length == longest]
 
-    origins, destinations = (matches(part) for part in match.groups())
+    origins, destinations = [], []
+    if proposed:
+        origins = matches(normalize(proposed["origin"]), require_in_question=True)
+        destinations = matches(normalize(proposed["destination"]), require_in_question=True)
+    from_model = bool(origins and destinations)
+    if not from_model and match:
+        start, end = match.groups()
+        origins, destinations = matches(start, explicit), matches(end, explicit)
+        if not explicit and not destinations:
+            destination = re.sub(r"(?:까지|으로|로)?안내(?:해줘|해주세요|해줄래)?$|(?:까지|으로|로)$", "", end)
+            if destination != end:
+                destinations = matches(destination)
     if not origins or not destinations:
         return None
-    preference = "rain" if re.search(r"비오|비(?:를|가)?안맞|실내", raw) else "shortest"
+    preference = "rain" if rain or "실내" in raw or from_model and proposed["preference"] == "rain" else "shortest"
     answer = {"text":"등록된 교내 보행로의 도보 경로입니다.",
               "references":[{"kind":"building", "id":place["id"]} for place in destinations],
               "named_route":{"origins":[p["id"] for p in origins], "destinations":[p["id"] for p in destinations],
                              "preference":preference}}
+    request_fields = {}
+    for label, places, fragment in zip(("origin", "destination"), (origins, destinations), match.groups() if match else ("", "")):
+        wing = engineering_rear_wing(fragment)
+        if wing and len(places) == 1 and wing == places[0]["building_no"]:
+            request_fields[label + "_entrance_id"] = ENGINEERING_REAR_ENTRANCES[wing]
+    answer["named_route"].update(request_fields)
     if len(origins) == len(destinations) == 1:
         try:
             answer["named_route"]["preview"] = route(db, {"mode":"named", "origin_building_id":origins[0]["id"],
-                "kind":"building", "id":destinations[0]["id"], "preference":preference})
+                "kind":"building", "id":destinations[0]["id"], "preference":preference, **request_fields})
         except ValueError:
             answer["text"] = "출발지와 목적지는 찾았지만 등록된 보행로에서 이어지는 구간을 확인하지 못했습니다."
+        if any(place["building_no"] == "48" for place in (origins[0], destinations[0])):
+            answer["text"] += " 디도 출발·도착 표시 기준은 건물 주변 보행 접근점입니다."
     else:
         answer["text"] = ("출발 동과 도착 동을 선택하면 실내·실외 구간을 확인할 수 있습니다. "
                           "비를 전혀 맞지 않는 동선은 확인되지 않았습니다." if preference == "rain"
                           else "출발 동과 도착 동을 선택하면 교내 도보 경로를 계산합니다.")
+    if bridge := engineering_bridge({p["building_no"] for p in origins}, {p["building_no"] for p in destinations}):
+        toward_first = bridge.startswith("25")
+        if toward_first:
+            preferred = {"21": 0, "22": 1, "23": 2}
+            destinations.sort(key=lambda place: preferred[place["building_no"]])
+        else:
+            preferred = {"21": 0, "22": 1, "23": 2}
+            origins.sort(key=lambda place: preferred[place["building_no"]])
+        note = "선택한 동을 기준으로 등록된 교내 보행로와 이용 가능한 22동 1층 복도를 비교해 경로를 안내합니다."
+        if preference == "rain":
+            note += (f" 구름다리 연결 층은 {bridge}입니다. 출입문 위치는 지도에서 근사치로 표시합니다. "
+                     "구름다리 양끝 층에서 출발하는 실내 구간도 따로 볼 수 있습니다.")
+            direction = ("25", "23") if toward_first else ("23", "25")
+            pair = [next((p for p in candidates if p["building_no"] == wing), None)
+                    for candidates, wing in zip((origins, destinations), direction)]
+            if all(pair) and (option := indoor_segment_route(db, *pair)):
+                answer["indoor_route"] = option
+        answer.update(text=note, route_note=note,
+                      sources=[{"title": title, "url": url} for title, url in BRIDGE_SOURCES])
+        answer["named_route"].update(origins=[p["id"] for p in origins], destinations=[p["id"] for p in destinations])
     return {"query":asdict(SearchQuery("facility",text.strip(),"",None)),
-            "analysis":{"source":"campus-route","fallback_reason":None},
+            "analysis":{"source":"campus-route","fallback_reason":None,
+                        "route_intent_source":"openai" if from_model else "rules"},
             "match_type":"exact","places":destinations,"relaxed_conditions":[],"message":"","answer":answer}
+
+
+def campus_access_result(db, query, analysis):
+    raw = normalize(query.text)
+    sources = ()
+    places = []
+    entrance_point = None
+    if "에서" not in raw and re.search(r"23동(?:의)?(?:후문|뒷문|동측통로)", raw):
+        message = "23동 동쪽에는 등록된 후문 위치가 없습니다. 23동을 도착지로 선택하면 등록된 보행 접근점까지 안내합니다."
+    elif "에서" not in raw and (wing := engineering_rear_wing(raw)):
+        entrance = db.execute("""SELECT e.name,n.latitude,n.longitude FROM building_entrances e
+            JOIN nodes n ON n.id=e.node_id WHERE e.id=?""", (ENGINEERING_REAR_ENTRANCES[wing],)).fetchone()
+        if not entrance:
+            return None
+        places = [place for place in building_places(db) if place["building_no"] == wing]
+        entrance_point = [entrance[1], entrance[2]]
+        message = ("25동 뒷문은 25·26동 사이, 제1공학관을 바라보는 쪽의 제2공학관 지하 1층 출입구입니다. "
+                   "출발 동과 도착 동을 함께 입력하면 등록된 보행로로 안내합니다.")
+        sources = (("25·26동 사이 지하 1층 출입구 지도", "https://www.openstreetmap.org/node/14001993715"),)
+    elif re.search(r"(?:장애인|휠체어|접근가능한)화장실|화장실.{0,8}휠체어", raw):
+        buildings = building_places(db)
+        names = [(place, re.sub(r"\d{2}동$", "", normalize(place["name"]))) for place in buildings]
+        specified = [place for place, name in names if len(name) >= 2 and name in raw
+                     or place["building_no"] and place["building_no"] + "동" in raw]
+        allowed = set(ACCESSIBLE_RESTROOM_BUILDINGS)
+        places = sorted((place for place in (specified or buildings) if place["building_no"] in allowed),
+                        key=lambda place: ACCESSIBLE_RESTROOM_BUILDINGS.index(place["building_no"]))
+        if places:
+            example = ", ".join(building_label(place) for place in places[:5])
+            message = f"학교 안내에 장애인 화장실이 등록된 건물은 {example}" + (" 등입니다." if len(places) > 5 else "입니다.")
+            message += " 학교 목록은 건물 단위이며 층과 호실은 현장 표지에서 확인해 주세요."
+        else:
+            message = "지정한 건물의 장애인 화장실은 학교 편의시설 목록에서 확인되지 않습니다. 공식 안내에서 인근 등록 건물을 확인하세요."
+        sources = (ACCESSIBLE_RESTROOM_SOURCE,)
+    elif "26동" in raw and re.search(r"출입구|입구|어디로들어|어디서들어|어느문", raw):
+        places = [place for place in building_places(db) if place["building_no"] == "26"]
+        message = ("학교 자료와 피난도에서 제2공학관 26동 1층 현관과 서쪽 출구를 확인할 수 있습니다. "
+                   "지도는 건물 주변 접근점을 보여줍니다. "
+                   "정확한 문 위치와 현재 개방 여부는 현장 표지에서 확인해 주세요.")
+        sources = (ENGINEERING_ENTRANCE_SOURCE,)
+    elif re.fullmatch(r"(?:현재|지금)?(?:우천시?|비오면|비올때)(?:도보)?(?:경로|길)(?:안내|찾기)?(?:가)?(?:가능해|가능한가요|돼|되나요|할수있어|지원해)?", raw):
+        message = ("우천 경로 안내를 이용할 수 있습니다. 출발 건물과 도착 건물을 알려주면 등록 보행망에서 실외 거리가 짧은 경로를 계산합니다. "
+                   "실내 통로는 등록된 통행 조건과 시간표에 따라 포함됩니다.")
+    else:
+        return None
+    return {"query": asdict(replace(query, kind="facility")), "analysis": {**analysis, "source": "campus-access-guide"},
+            "places": places, "match_type": "exact", "relaxed_conditions": [], "message": "",
+            "answer": {"text": message, "show_pins": bool(places), **({"pin_point": entrance_point} if entrance_point else {}),
+                       "sources": [{"title": title, "url": url} for title, url in sources],
+                       "references": [{"kind": "building", "id": place["id"]} for place in places]}}
+
+
+def indoor_segment_route(db, origin, destination):
+    start, end = origin["id"], destination["id"]
+    if not segment_endpoints(dataset(db), start, end):
+        return None
+    request = {"mode": "named", "origin_building_id": start, "kind": "building",
+               "id": end, "preference": "rain", "indoor_segment": True}
+    try:
+        preview = route(db, request)
+    except ValueError:
+        return None
+    return {"origins": [start], "destinations": [end], "preference": "rain",
+            "indoor_segment": True, "preview": preview}
+
+
+def indoor_guide_result(db, query, analysis, proposed):
+    raw = normalize(query.text)
+    sources = ()
+    if re.search(r"휠체어|계단없이|무단차|승강기|엘리베이터", raw):
+        return None
+    if "에서" in raw and engineering_rear_wing(raw):
+        return None
+    if re.search(r"(?:디도|삼성학술정보관|48동)(?:의|에있는|의어느층에)?(?:지하1층|1층)?(?:출입구|입구|게이트|정문|후문)", raw):
+        numbers, message, sources = ("48",), LIBRARY_ENTRANCE_GUIDE, LIBRARY_ENTRANCE_SOURCES
+    else:
+        indoor_request = re.search(r"실내|통로|이어|연결|구름다리|우천|비오는|비안맞", raw)
+        explicit_wings = set(re.findall(r"(?<!\d)(\d{2})동", raw))
+        if not indoor_request and not ("23" in explicit_wings and explicit_wings & {"25", "26", "27"}):
+            return None
+        endpoints = []
+        model_origin = normalize(proposed["origin"]) if proposed else ""
+        for place in building_places(db):
+            number = place["building_no"]
+            if not number:
+                continue
+            bare_name = re.sub(r"\d{2}동$", "", place["name"])
+            names = [number + "동"]
+            if re.fullmatch(r"제[12]과학관", bare_name):
+                names.extend((bare_name, bare_name.removeprefix("제")))
+            elif number == "51" or number == "61" and not explicit_wings & {"61", "62"}:
+                names.append(bare_name)
+            starts = [raw.index(key) for name in names if (key := normalize(name)) and key in raw]
+            if starts:
+                endpoints.append((model_origin not in map(normalize, names), min(starts), number))
+        ordered = [number for _, _, number in sorted(endpoints)]
+        if not ordered and "구름다리" in raw:
+            toward_second = re.search(r"(?:제)?1공(?:학관)?에서.*(?:제)?2공(?:학관)?", raw)
+            ordered = ["23", "25"] if toward_second else ["25", "23"]
+        bridge_request = len(ordered) == 2 and "23" in ordered and bool(set(ordered) & {"25", "26", "27"})
+        if not indoor_request and not bridge_request:
+            return None
+        if not indoor_request and "에서" in raw and set(ordered) == {"23", "25"}:
+            return None
+        # A building name shared by multiple wings needs a concrete wing number.
+        if len(ordered) != 2 or not (guide := passage_guide(*ordered)):
+            return None
+        numbers, message, sources = guide
+    places_by_number = {place["building_no"]: place for place in building_places(db)}
+    places = [places_by_number[number] for number in numbers if number in places_by_number]
+    answer = {"text": message, "show_pins": True,
+              "sources": [{"title": title, "url": url} for title, url in sources],
+              "references": [{"kind": "building", "id": place["id"]} for place in places]}
+    if len(places) >= 2 and (segment := indoor_segment_route(db, places[0], places[-1])):
+        answer.update(named_route=segment, show_pins=False,
+                      route_note="표시된 층의 실내 구간입니다. 해당 층까지 이동하는 경로는 건물 출입구 안내를 확인하세요.")
+    elif len(places) == 2 and set(numbers) <= SCIENCE_BUILDINGS:
+        start, end = places[0]["id"], places[1]["id"]
+        try:
+            preview = route(db, {"mode": "named", "origin_building_id": start, "kind": "building",
+                                 "id": end, "preference": "rain"})
+        except ValueError:
+            pass
+        else:
+            answer.update(named_route={"origins": [start], "destinations": [end],
+                                       "preference": "rain", "preview": preview}, show_pins=False)
+    return {"query": asdict(replace(query, kind="facility")), "match_type": "exact", "places": places,
+            "analysis": {**analysis, "source": "campus-indoor-guide"}, "relaxed_conditions": [], "message": "",
+            "answer": answer}
 
 
 def search(db, request):
@@ -594,6 +796,32 @@ def search(db, request):
     intent = None
     places, match_type, message = [], "empty", ""
     query = SearchQuery(kind, text.strip(), "", None)
+    if use_ai:
+        try:
+            if contains_private_input(text):
+                raise AIUnavailable("private_input")
+            intent = interpret_question(text, kind)
+            analysis["source"] = "openai"
+        except AIUnavailable as error:
+            analysis["fallback_reason"] = "private_input" if error.args == ("private_input",) else "provider_unavailable"
+            if analysis["fallback_reason"] == "private_input":
+                text = private_free_text(text)
+                query = replace(query, text=text)
+        except (ValueError, TypeError, KeyError, RecursionError, OSError):
+            analysis["fallback_reason"] = "provider_unavailable"
+
+    proposed = intent.get("route") if intent and intent["scope"] == "route" else None
+    if (kind == "facility" or use_ai) and analysis["fallback_reason"] != "private_input":
+        if advisory := campus_advisory_result(db, query, analysis, normalize):
+            return advisory
+        if access := campus_access_result(db, query, analysis):
+            return access
+        if indoor_guide := indoor_guide_result(db, query, analysis, proposed):
+            return indoor_guide
+        if named_route := named_walking_result(db, text, proposed):
+            named_route["analysis"]["fallback_reason"] = analysis["fallback_reason"]
+            return named_route
+
     if kind == "facility" or use_ai:
         term, requested = requested_buildings(db, text)
         if requested:
@@ -607,37 +835,35 @@ def search(db, request):
             answer["show_pins"] = True
             return {"query": asdict(replace(query, kind="facility")), "match_type": "exact", "places": requested,
                     "analysis": analysis, "relaxed_conditions": [], "message": "", "answer": answer}
-    if use_ai and not contains_private_input(text):
-        if named_route := named_walking_result(db, text):
-            return named_route
-        catalog = restaurant_catalog_result(db, request, text, kind, category)
+    raw = normalize(text)
+    casual_meal = bool(CASUAL_MEAL.fullmatch(raw))
+    if use_ai and analysis["fallback_reason"] != "private_input" and not casual_meal:
+        catalog_intent = intent if intent and intent["scope"] == "restaurant" and intent.get("catalog") else None
+        catalog = restaurant_catalog_result(db, request, text, kind, category, catalog_intent)
+        if catalog is None and catalog_intent:
+            catalog = restaurant_catalog_result(db, request, text, kind, category)
         if catalog is not None:
+            catalog["analysis"]["fallback_reason"] = analysis["fallback_reason"]
             return catalog
     plan = None
-    if use_ai:
-        try:
-            intent = interpret_question(text, kind)
-            analysis["source"] = "openai"
-        except AIUnavailable as error:
-            analysis["fallback_reason"] = "private_input" if error.args == ("private_input",) else "provider_unavailable"
-            if analysis["fallback_reason"] == "private_input":
-                text = private_free_text(text)
-                query = replace(query, text=text)
-        except (ValueError, TypeError, KeyError, RecursionError, OSError):
-            analysis["fallback_reason"] = "provider_unavailable"
-    if intent and intent["scope"] == "restaurant" and intent.get("catalog"):
-        catalog = restaurant_catalog_result(db, request, text, kind, category, intent)
-        if catalog is not None:
-            return catalog
     if not text:
         return {"query": asdict(query), "match_type": "empty", "places": [], "analysis": analysis,
                 "relaxed_conditions": [], "message": "",
                 "answer": {"text": "장소 이름이나 필요한 일을 입력해 주세요.", "references": []}}
-    scope = intent["scope"] if intent else kind
-    target = intent["target"] if intent else "general"
-    raw = normalize(text)
     direct_guide = guide_key(raw)
+    if casual_meal:
+        intent = None
+    scope = ("restaurant" if casual_meal else "guide" if direct_guide == "disability-support"
+             else intent["scope"] if intent else kind)
+    if scope == "route":
+        return {"query": asdict(query), "match_type": "empty", "places": [], "analysis": analysis,
+                "relaxed_conditions": [], "message": "",
+                "answer": {"text": "등록된 출발·도착 건물을 모두 확인하지 못했습니다. 건물 이름이나 동 번호로 다시 검색해 주세요.",
+                           "references": []}}
+    target = "meal" if casual_meal else intent["target"] if intent else "general"
     meal_style = meal_preference(raw, target)
+    meal_before_class = bool(use_ai and re.search(r"밥먹고|식사하고", raw)
+                             and re.search(r"(?:수업|강의).*(?:들어가|가야|가려)", raw))
     other_intent = (scope == "out_of_scope" or scope == "guide" and direct_guide
                     or scope == "tour" and re.search(r"투어|탐방|둘러|구경|코스", raw))
     if meal_style and not other_intent:
@@ -686,6 +912,7 @@ def search(db, request):
                 "places": places, "analysis": {**analysis, "guide": guide["key"]}, "relaxed_conditions": [], "message": "",
                 "answer": {"text": guide["text"], "sources": guide["sources"],
                            "references": [{"kind": place["kind"], "id": place["id"]} for place in places]}}
+    restaurant_area = restaurant_scope(raw) if scope == "restaurant" else "all"
     if scope == "out_of_scope":
         message = OUTSIDE_ANSWER
     elif scope == "guide":
@@ -725,7 +952,7 @@ def search(db, request):
                     meal_form = replace(meal_form, dining_minutes=0)
                 if ONE_WAY.search(search_text):
                     meal_form = replace(meal_form, legs=1)
-                elif ROUND_TRIP.search(search_text):
+                elif ROUND_TRIP.search(search_text) or meal_before_class:
                     meal_form = replace(meal_form, legs=2)
             if scope == "restaurant" and meal_form.origin is None and (
                     meal_form.limit_minutes is not None or re.search(r"\d+\s*분", search_text)):
@@ -773,7 +1000,21 @@ def search(db, request):
                 query = replace(query, terms=normalize(intent["keyword"]))
             if query.terms or query.max_price is not None or plan or suggest or meal_style:
                 places, match_type = rank_places(db, query, plan, meal_form, category, suggest,
-                                                target=target, meal_style=meal_style, store_term=store_term)
+                                                target=target, meal_style=meal_style, store_term=store_term,
+                                                restaurant_area=restaurant_area)
+                if meal_before_class and plan and plan.limit_minutes is not None:
+                    now = datetime.now(KST)
+                    open_places = []
+                    for place in places:
+                        travel = place["meal_estimate"]["travel_minutes"]
+                        arrival = now + timedelta(minutes=math.ceil(travel / plan.legs))
+                        active = active_hours(place.get("operating_hours"), arrival)
+                        if active and active[0].order_status(active[1]) is not False and active[0].covers(active[1] + plan.dining_minutes):
+                            open_places.append(place)
+                    places = open_places
+                    if not places:
+                        match_type = "empty"
+                        message = "이동·식사 시간과 도착 시 등록 영업시간을 모두 충족하는 식당을 찾지 못했습니다."
         except MealInputError as error:
             if not use_ai:
                 raise
@@ -788,11 +1029,41 @@ def search(db, request):
         if plan:
             analysis["meal"] = {"limit_minutes": plan.limit_minutes, "legs": plan.legs,
                                 "dining_minutes": plan.dining_minutes}
+    school_meals = []
+    outside_default = scope == "restaurant" and (use_ai or casual_meal) and restaurant_area == "all" and not store_term
+    if outside_default:
+        school_meals = [place for place in places if place["is_on_campus"] and place.get("matching_menu")][:2] if meal_style else []
+        places = [place for place in places if not place["is_on_campus"]]
+        if not places and match_type != "empty":
+            match_type = "empty"
+            message = "조건에 맞는 교외 식당을 등록 자료에서 확인하지 못했습니다."
+    if casual_meal and scope == "restaurant":
+        places = places[:2]
     want_address = scope == "restaurant" and query.max_price is None and bool(
         store_term and ("주소" in text or LOCATION_WORDS.search(text)) or
         LOCATION_WORDS.search(text) and not nearby_dish(text, query.terms, target))
     answer = search_answer(places, match_type, message,
                            show_address="with_menu" if want_address and store_term and explicit_dish else want_address)
+    if casual_meal and places:
+        area = "교외 식당" if outside_default or restaurant_area == "outside" else "학교 식당"
+        answer["text"] = f"{area}에서 등록 가격을 확인한 한 끼 메뉴입니다. " + answer["text"]
+    if school_meals:
+        answer["secondary_school_meals"] = [
+            {"kind": place["kind"], "id": place["id"], "menu": place["matching_menu"][0]}
+            for place in school_meals
+        ]
+    if use_ai and scope == "restaurant" and plan and plan.limit_minutes is not None:
+        origin_name = "지정 위치"
+        if isinstance(plan.origin, NamedOrigin):
+            origin_row = db.execute("SELECT name FROM buildings WHERE node_id=? ORDER BY id LIMIT 1",
+                                    (plan.origin.node_id,)).fetchone()
+            origin_name = origin_row[0] if origin_row else origin_name
+        trip = "왕복" if plan.legs == 2 else "편도"
+        price = f" · 메뉴 {query.max_price:,}원 이하" if query.max_price is not None else ""
+        answer["text"] += (f"\n{origin_name} 출발 · 직선거리 {trip} · 식사 {plan.dining_minutes}분 · "
+                           f"총 {plan.limit_minutes}분 이내{price} 기준입니다.")
+        if meal_before_class:
+            answer["text"] += "\n등록 영업시간을 적용했습니다. 실제 대기 시간과 강의실까지의 별도 이동 시간은 확인이 필요합니다."
     if use_ai and scope == "facility" and places:
         if ROOM_CODE.search(text) and re.search(r"어떻게.*가|가는\s*길|길\s*찾기", text):
             answer["text"] += "\n출발지를 정하려면 호실을 열고 층 도면 또는 현재 위치에서 길안내를 선택하세요."

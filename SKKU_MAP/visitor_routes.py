@@ -5,7 +5,10 @@ import json
 import math
 
 from campus_weather import campus_rain
+from data.engineering_walk import ENGINEERING_COURTYARD_ENTRANCE, ENGINEERING_REAR_ENTRANCES
+from data.floor_links import DATASET_KEY as INDOOR_SEGMENTS, segment_endpoints
 from data.floor_routes import DATASET_KEY as FLOOR_GEOMETRY
+from data.indoor_connections import LIBRARY_APPROACH
 from data.restaurant_distance import distance
 from routing import find_route, outdoor_edges
 from visitor_repository import dataset
@@ -59,13 +62,51 @@ def route(db, request):
     positions = {node: (latitude, longitude) for node, latitude, longitude in db.execute("SELECT id,latitude,longitude FROM nodes")}
     walkable = {node for a, b, _ in outdoor_edges(db) for node in (a, b)}
     origin = {}
+    indoor = request.get("indoor_segment", False)
+    if type(indoor) is not bool or indoor and (request.get("mode") != "named" or kind != "building"
+                                              or request.get("origin_entrance_id") is not None
+                                              or request.get("destination_entrance_id") is not None):
+        raise ValueError("실내 연결 구간은 출발 건물과 도착 건물로 선택해 주세요.")
+    target = {kind + "_id": identifier}
+    entrance_point = None
+
+    def public_entrance(building, entrance):
+        row = db.execute("""SELECT node_id,name FROM building_entrances
+            WHERE building_id=? AND id=? AND access_status='public' AND schedule_key IS NULL""",
+                         (building, entrance)).fetchone() if type(entrance) is int else None
+        if not row or row[0] not in walkable:
+            raise ValueError("이 건물에서 이용할 수 있는 출입구를 선택해 주세요.")
+        return row
+
     if request.get("mode") == "named":
         origin_id = request.get("origin_building_id")
-        item = db.execute("SELECT name,node_id FROM buildings WHERE id=?", (origin_id,)).fetchone() if type(origin_id) is int else None
+        item = db.execute("SELECT name,node_id,building_no FROM buildings WHERE id=?", (origin_id,)).fetchone() if type(origin_id) is int else None
         if not item or item[1] not in walkable:
             raise ValueError("보행 접근점이 등록된 교내 출발지를 선택해 주세요.")
         start = item[1]
         origin["origin"] = {"kind": "building", "id": origin_id, "name": item[0]}
+        entrance = request.get("origin_entrance_id")
+        if entrance is None and not indoor and item[2] == "25" and kind == "building":
+            wing = db.execute("SELECT building_no FROM buildings WHERE id=?", (identifier,)).fetchone()
+            if wing and wing[0] in {"21", "22", "23"}:
+                selected = (ENGINEERING_COURTYARD_ENTRANCE
+                            if request.get("preference") == "rain" and data.get(INDOOR_SEGMENTS)
+                            else ENGINEERING_REAR_ENTRANCES["25"])
+                if db.execute("SELECT 1 FROM building_entrances WHERE id=? AND access_status='public'", (selected,)).fetchone():
+                    entrance = selected
+        if entrance is not None:
+            start, origin["origin"]["access_point"] = public_entrance(origin_id, entrance)
+        if item[2] == "48":
+            origin["origin"]["access_point"] = LIBRARY_APPROACH
+        if indoor:
+            endpoints = segment_endpoints(data, origin_id, identifier)
+            if not endpoints:
+                raise ValueError("등록된 실내 연결 구간을 확인하지 못했습니다.")
+            departure, arrival = endpoints
+            start = departure["node_id"]
+            origin["origin"]["access_point"] = departure["name"]
+            target = {"target_node": arrival["node_id"]}
+            entrance_point = {"kind": "indoor_segment", "name": arrival["name"], "floor": arrival["floor"]}
     else:
         if request.get("mode") != "gps" or request.get("consent") is not True:
             raise ValueError("현재 위치 사용에 동의해야 길안내를 시작할 수 있습니다.")
@@ -84,8 +125,14 @@ def route(db, request):
     weather = campus_rain() if preference == "auto" else None
     if preference == "auto":
         preference = "rain" if weather == "rain" else "shortest"
+    if (entrance := request.get("destination_entrance_id")) is not None:
+        if kind != "building":
+            raise ValueError("출입구 길안내는 건물을 선택해 주세요.")
+        node, name = public_entrance(identifier, entrance)
+        target = {"target_node": node}
+        entrance_point = {"kind": "entrance", "id": entrance, "name": name}
     try:
-        result = find_route(db, start, preference=preference, **{kind + "_id": identifier})
+        result = find_route(db, start, preference=preference, indoor_only=indoor, **target)
     except ValueError as error:
         raise ValueError("경로를 찾지 못했습니다. 출발 위치와 목적지 접근 정보를 확인해 주세요.") from error
     steps = [{**asdict(step), "coordinates": [positions[step.start], positions[step.end]]}
@@ -105,10 +152,14 @@ def route(db, request):
         if segment and step.kind != "outdoor":
             points = segment["points"] if segment["nodes"][0] == step.start else segment["points"][::-1]
             floor_geometry.append({"photo": segment["photo"], "floor": segment["floor"], "points": points})
+    access_point = entrance_point or result["destination"]
+    if access_point["kind"] == "outdoor_approach" and access_point["name"] == "삼성학술정보관":
+        access_point = {**access_point, "name": LIBRARY_APPROACH}
     length = result["outdoor_m"] + result["indoor_m"]
     return {"node_ids": result["nodes"], "edges": steps, "distance": length, "minutes": math.ceil(length/75),
             "start_point": positions[start], "end_point": positions[result["nodes"][-1]],
             "outdoor_distance_m": result["outdoor_m"], "indoor_distance_m": result["indoor_m"],
             "guidance": walking_steps(steps), "floor_geometry": floor_geometry,
-            "indoor_steps": [step for step in steps if step["kind"] != "outdoor"], "access_point": result["destination"],
-            **origin, "preference": preference, "weather": weather}
+            "indoor_steps": [step for step in steps if step["kind"] != "outdoor"], "access_point": access_point,
+            **origin, **({"route_scope": "indoor_segment"} if indoor else {}),
+            "preference": preference, "weather": weather}

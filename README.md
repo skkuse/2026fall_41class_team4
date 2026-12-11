@@ -23,6 +23,6 @@ AI 검색을 로컬에서 사용하려면 `SKKU_MAP/openai.example.json`을 같�
 | `SKKU_MAP/campus_map/` | 방문자 지도와 GPS 상태 화면, 도면 및 웹 자산 |
 | `SKKU_MAP/data/` | 실행에 쓰는 SQLite, 지도·시설·식당 참조 자료 |
 
-SQLite 파일은 운영 변경 이력을 비운 읽기 전용 방문자 서비스용 사본입니다. 원본 시설·식당 엑셀과 촬영 자료에서 새 DB 또는 도면을 만드는 작업에는 별도 원본이 필요합니다.
+SQLite는 운영 이력과 원본 자료 목록을 제거한 방문자 전용 사본입니다. 층별 도면은 벡터로 표시합니다. 관리 도구, 촬영 자료, 원본 엑셀, 개인 휴대전화 형식의 식당 연락처, 실제 API 키 및 운영 설정은 묶음에 포함하지 않습니다. OpenStreetMap 지도는 표시용 도형과 표지만 포함합니다.
 
 지도·보행 자료 일부는 OpenStreetMap을 사용합니다. [OpenStreetMap과 ODbL](https://www.openstreetmap.org/copyright) · [Leaflet 라이선스](SKKU_MAP/campus_map/vendor/leaflet/LICENSE) · [성균관대 자연과학캠퍼스 식단](https://www.skku.edu/skku/campus/support/welfare_11_1.do#moreMenu)

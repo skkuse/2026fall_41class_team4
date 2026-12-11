@@ -28,7 +28,7 @@ def install(conn):
         conn.execute("""INSERT INTO campus_guides VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(guide_key) DO UPDATE SET title=excluded.title, answer=excluded.answer,
                 checked_on=excluded.checked_on, source_path=excluded.source_path""",
-                     (key, entry["title"], entry["answer"], CHECKED_ON, SOURCE_PATH))
+                     (key, entry["title"], entry["answer"], entry.get("checked_on", CHECKED_ON), SOURCE_PATH))
         conn.execute("DELETE FROM campus_guide_links WHERE guide_key=?", (key,))
         conn.execute("DELETE FROM campus_guide_places WHERE guide_key=?", (key,))
         for i, (title, url) in enumerate(entry["sources"]):
@@ -57,6 +57,10 @@ def install(conn):
 
 
 def guide_key(text):
+    if re.fullmatch(r"(?:교내|학교|자과캠|자연과학캠퍼스)?장애(?:학생)?지원(?:센터)?"
+                    r"(?:(?:은|는|이|가|을|를)?(?:어디(?:야|에?있어|서받을수있어|서받아)?|"
+                    r"위치(?:알려줘)?|받는곳|문의(?:처)?|연락처|안내(?:해줘)?|신청(?:방법)?))?", text):
+        return "disability-support"
     if re.search(r"증명서.*(?:무인|키오스크)|(?:무인|키오스크).*증명|무인발급기|증명발급기", text):
         return "certificate-kiosk"
     if "학생증" in text or "대학학생증카드" in text:

@@ -3,7 +3,6 @@
 from dataclasses import dataclass
 from datetime import date as calendar_date, datetime
 from functools import lru_cache
-from http.client import HTTPException
 from html import unescape
 import re
 from urllib.parse import urlencode
@@ -159,6 +158,6 @@ def today_menu(meal, cafeteria="haeeoreum"):
         result["hours_note"] = "식당 전체 운영시간 · 일요일·공휴일 휴무 · 코너별 주문 시간은 학교 안내에서 확인"
     try:
         menus = fetch_menu(source, date, category, place.view == "W", int(now.timestamp() // 300))
-    except (OSError, HTTPException, ValueError):
+    except (OSError, ValueError):
         return result
     return {**result, "verified": True, "menus": menus}
