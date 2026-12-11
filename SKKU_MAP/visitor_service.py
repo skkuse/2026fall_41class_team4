@@ -129,6 +129,9 @@ COMMON_DISHES = set(("김밥 돈가스 치즈돈가스 등심돈가스 아메리
 QUOTED_MENU = re.compile(r"([가-힣0-9]+?)\s*(?:이라고|라고)\s*(?:적힌|쓰인|표기)")
 DIET_MENU_LABELS = {"비건", "채식", "할랄", "글루텐프리", "코셔"}
 MENU_EXCLUSION = re.compile(r"(?:(?:이나|나|와|과|랑)(?:커피|카페|디저트|간식))?(?:은|는|을|를)?(?:말고|대신|빼고|제외)")
+DISH_DISCOVERY = re.compile(r"파는(?:곳|식당|가게)|먹을(?:수있는)?(?:곳|식당)|어디서.*(?:먹|팔)|추천|맛집|골라")
+ORDERED_RESULTS = re.compile(r"가장|제일|최저|최고가|최단|저렴한순|가까운순|비싼순|[두세]번째|몇(?:곳|개)|"
+                             r"개수|전부|전체|목록|정렬|비교|순위|\d+(?:곳|개)(?:만|골라|추천)")
 
 
 def canonical_dish(text):
@@ -458,7 +461,9 @@ def review_compound_result(result, enabled):
         if route := answer.get("named_route", {}).get("preview"):
             sentences.append(f'계산된 도보 거리 약 {route["distance"]}m입니다.')
     else:
-        sentences = [search_answer([p], "exact", "")["text"] for p in result["places"][:3]]
+        referenced = {(item["kind"], item["id"]) for item in answer["references"]}
+        sentences = [search_answer([p], "exact", "")["text"] for p in result["places"]
+                     if (p["kind"], p["id"]) in referenced]
     evidence = {str(index): line for index, line in enumerate(sentences, 1)
                 if line and len(line) <= 450 and not contains_private_input(line)}
     if not evidence:
@@ -1035,7 +1040,13 @@ def search(db, request):
     raw = normalize(text)
     casual_meal = bool(CASUAL_MEAL.fullmatch(raw))
     food_profile = requested_profile(raw) if kind == "restaurant" or use_ai else None
-    if use_ai and analysis["fallback_reason"] != "private_input" and not (casual_meal or food_profile):
+    simple_dish_discovery = (
+        (kind == "restaurant" or use_ai) and DISH_DISCOVERY.search(raw)
+        and not ORDERED_RESULTS.search(raw)
+        and not re.search(r"말고|대신|제외|영업|마감|가격|예산|이하|미만|\d+분|주소", raw)
+        and any(dish in canonical_dish(text) for dish in COMMON_DISHES)
+    )
+    if use_ai and analysis["fallback_reason"] != "private_input" and not (casual_meal or food_profile or simple_dish_discovery):
         catalog_intent = intent if intent and intent["scope"] == "restaurant" and intent.get("catalog") else None
         catalog = restaurant_catalog_result(db, request, text, kind, category, catalog_intent)
         if catalog is None and catalog_intent:
@@ -1050,12 +1061,13 @@ def search(db, request):
                 "answer": {"text": "장소 이름이나 필요한 일을 입력해 주세요.", "references": []}}
     direct_guide = guide_key(raw)
     amenity_keyword = amenity_facility_keyword(raw) if kind == "facility" or use_ai else ""
-    if casual_meal or food_profile:
+    if casual_meal or food_profile or simple_dish_discovery:
         intent = None
     if direct_guide in STUDY_GUIDE_KEYS and not can_use_study_guide(db, text):
         direct_guide = ""
     campus_guide = direct_guide in AMENITY_GUIDE_KEYS or direct_guide in LIBRARY_GUIDE_KEYS or direct_guide in STUDY_GUIDE_KEYS
-    scope = ("restaurant" if casual_meal or food_profile else "guide" if campus_guide or direct_guide == "disability-support"
+    scope = ("restaurant" if casual_meal or food_profile or simple_dish_discovery else
+             "guide" if campus_guide or direct_guide == "disability-support"
              else "facility" if amenity_keyword
              else intent["scope"] if intent else kind)
     if scope == "route":
@@ -1262,18 +1274,28 @@ def search(db, request):
         if not places and match_type != "empty":
             match_type = "empty"
             message = "조건에 맞는 교외 식당을 등록 자료에서 확인하지 못했습니다."
-    can_retry = False
-    if casual_meal and scope == "restaurant":
-        can_retry = len(places) > 2
+    answer_places = places
+    draw_recommendation = bool(
+        places and scope == "restaurant" and match_type == "exact" and not store_term
+        and (casual_meal or food_profile or explicit_dish and DISH_DISCOVERY.search(raw))
+        and not ORDERED_RESULTS.search(raw)
+    )
+    if draw_recommendation:
         new = [place for place in places if place["id"] not in previous_ids]
         previous = [place for place in places if place["id"] in previous_ids]
         draw = sample(new, min(2, len(new)))
-        places = draw + sample(previous, min(2, len(places)) - len(draw))
+        answer_places = draw + sample(previous, min(2, len(places)) - len(draw))
     want_address = scope == "restaurant" and query.max_price is None and bool(
         store_term and ("주소" in text or LOCATION_WORDS.search(text)) or
         LOCATION_WORDS.search(text) and not nearby_dish(text, query.terms, target))
-    answer = search_answer(places, match_type, message,
+    answer = search_answer(answer_places, match_type, message,
                            show_address="with_menu" if want_address and store_term and explicit_dish else want_address)
+    if draw_recommendation:
+        answer["recommendation"] = {"can_retry": len(places) > len(answer_places)}
+        if casual_meal:
+            places = answer_places
+        else:
+            answer["text"] = "조건에 맞는 곳 중에서 골랐습니다. " + answer["text"]
     if food_profile:
         if places:
             answer["text"] = f"등록 메뉴와 가격을 확인한 {food_profile.label} 추천입니다. " + answer["text"]
@@ -1284,7 +1306,6 @@ def search(db, request):
     if casual_meal and places:
         area = "교외 식당" if outside_default or restaurant_area == "outside" else "학교 식당"
         answer["text"] = f"{area}에서 등록 가격을 확인한 한 끼 메뉴입니다. " + answer["text"]
-        answer["recommendation"] = {"can_retry": can_retry}
     if school_meals:
         answer["secondary_school_meals"] = [
             {"kind": place["kind"], "id": place["id"], "menu": place["matching_menu"][0]}

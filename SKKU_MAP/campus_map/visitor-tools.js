@@ -381,7 +381,7 @@ window.VisitorTools = (() => {
     if (!served || state.mode !== "restaurant") return false;
     const question = $("place-query").value.trim();
     const compact = question.toLowerCase().replace(/\s+/g, "");
-    if (!/(?:추천|골라)(?:해줘|해주세요|해줄래|줘|주세요|줄래)?[?!.]*$/.test(compact)) return false;
+    if (!/파는(?:곳|식당|가게)|먹을(?:수있는)?(?:곳|식당)|어디서.*(?:먹|팔)|맛집|(?:추천|골라)(?:해줘|해주세요|해줄래|줘|주세요|줄래)?[?!.]*$/.test(compact)) return false;
     searchServer(false, question);
     return true;
   }
@@ -440,7 +440,7 @@ window.VisitorTools = (() => {
       }
       if (request !== controller) return;
       const recommendation = result.answer?.recommendation;
-      previousRecommendationIds = recommendation ? result.places.map(place => place.id) : [];
+      previousRecommendationIds = recommendation ? result.answer.references.map(ref => ref.id) : [];
       if (useAI && result.analysis.fallback_reason !== "private_input" &&
           !result.analysis.amenity &&
           !["campus-indoor-guide", "campus-route", "campus-advisory", "campus-room"].includes(result.analysis.source)) {
