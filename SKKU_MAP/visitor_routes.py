@@ -71,7 +71,7 @@ def route(db, request):
     entrance_point = None
 
     def public_entrance(building, entrance):
-        row = db.execute("""SELECT node_id,name FROM building_entrances
+        row = db.execute("""SELECT node_id,name,floor FROM building_entrances
             WHERE building_id=? AND id=? AND access_status='public' AND schedule_key IS NULL""",
                          (building, entrance)).fetchone() if type(entrance) is int else None
         if not row or row[0] not in walkable:
@@ -95,7 +95,7 @@ def route(db, request):
                 if db.execute("SELECT 1 FROM building_entrances WHERE id=? AND access_status='public'", (selected,)).fetchone():
                     entrance = selected
         if entrance is not None:
-            start, origin["origin"]["access_point"] = public_entrance(origin_id, entrance)
+            start, origin["origin"]["access_point"], _ = public_entrance(origin_id, entrance)
         if item[2] == "48":
             origin["origin"]["access_point"] = LIBRARY_APPROACH
         if indoor:
@@ -128,9 +128,9 @@ def route(db, request):
     if (entrance := request.get("destination_entrance_id")) is not None:
         if kind != "building":
             raise ValueError("출입구 길안내는 건물을 선택해 주세요.")
-        node, name = public_entrance(identifier, entrance)
+        node, name, floor = public_entrance(identifier, entrance)
         target = {"target_node": node}
-        entrance_point = {"kind": "entrance", "id": entrance, "name": name}
+        entrance_point = {"kind": "entrance", "id": entrance, "name": name, "floor": floor}
     try:
         result = find_route(db, start, preference=preference, indoor_only=indoor, **target)
     except ValueError as error:

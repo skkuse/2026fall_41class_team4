@@ -13,11 +13,24 @@ else:
 
 SOURCE = Path(__file__).with_name("floor_links.json")
 DATASET_KEY = "indoor_segment_endpoints"
+INDUSTRY_SECOND_FLOOR_ENTRANCE = 95085001
+
+
+def install_outdoor_entrances(conn, entrances, building_ids):
+    for identifier, wing, node, floor, name, evidence in entrances:
+        if not conn.execute("SELECT 1 FROM edges WHERE start_node=? OR end_node=?", (node, node)).fetchone():
+            raise ValueError(f"Entrance {identifier} has no outdoor approach")
+        conn.execute("""INSERT INTO building_entrances (id,building_id,node_id,floor,name,access_status,evidence)
+            VALUES (?,?,?,?,?,'public',?)
+            ON CONFLICT(building_id,node_id) DO UPDATE SET id=excluded.id,floor=excluded.floor,name=excluded.name,
+                access_status=excluded.access_status,evidence=excluded.evidence,schedule_key=NULL""",
+                     (identifier, building_ids[wing], node, floor, name, evidence))
 
 
 def install(conn):
     data = json.loads(SOURCE.read_text(encoding="utf-8"))
     building_ids = dict(conn.execute("SELECT building_no,id FROM buildings"))
+    install_outdoor_entrances(conn, data.get("outdoor_entrances", []), building_ids)
     networks = []
     drawings = []
     for network in data["networks"]:

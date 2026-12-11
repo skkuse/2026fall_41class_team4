@@ -14,6 +14,7 @@ from campus_advisory import campus_advisory_result
 from data.campus_guides import (AMENITY_GUIDE_KEYS, LIBRARY_GUIDE_KEYS, LIBRARY_TOUR_KEYS,
                                 OTHER_CAMPUS, STUDY_GUIDE_KEYS, get_guide, guide_key, purpose_guide_choices)
 from data.engineering_walk import ENGINEERING_REAR_ENTRANCES
+from data.floor_links import INDUSTRY_SECOND_FLOOR_ENTRANCE
 from data.floor_links import segment_endpoints
 from data.indoor_connections import (ACCESSIBLE_RESTROOM_BUILDINGS, ACCESSIBLE_RESTROOM_SOURCE, BRIDGE_SOURCES,
                                     ENGINEERING_ENTRANCE_SOURCE, LIBRARY_ENTRANCE_GUIDE, LIBRARY_ENTRANCE_SOURCES,
@@ -755,6 +756,10 @@ def engineering_rear_wing(text):
     return match[1] if match else None
 
 
+def industry_second_floor(text):
+    return re.search(r"(?:산학협력센터|산학|85동)(?:의)?2층", text)
+
+
 def named_walking_result(db, text, proposed=None):
     raw = normalize(text)
     campus_question = re.sub(r"^(?:성균관대학교|성균관대)?(?:자연과학캠퍼스|자과캠)", "", raw)
@@ -762,7 +767,7 @@ def named_walking_result(db, text, proposed=None):
     if (not match and not proposed) or re.search(r"휠체어|계단|엘리베이터|셔틀|식당|먹고", raw):
         return None
     rain = re.search(r"우천|비(?:가)?오|비(?:를|가)?안맞", raw)
-    explicit = rain or re.search(r"도보|경로|길안내|길찾기|빠른길|가는길|걸어서|어떻게가|통로|구름다리|실내|이어|연결|후문|뒷문|이동", raw)
+    explicit = rain or industry_second_floor(raw) or re.search(r"도보|경로|길안내|길찾기|빠른길|가는길|걸어서|어떻게가|통로|구름다리|실내|이어|연결|후문|뒷문|이동", raw)
     buildings = building_places(db)
 
     def matches(fragment, allow_suffix=False, require_in_question=False):
@@ -806,6 +811,8 @@ def named_walking_result(db, text, proposed=None):
         wing = engineering_rear_wing(fragment)
         if wing and len(places) == 1 and wing == places[0]["building_no"]:
             request_fields[label + "_entrance_id"] = ENGINEERING_REAR_ENTRANCES[wing]
+        elif len(places) == 1 and places[0]["building_no"] == "85" and industry_second_floor(fragment):
+            request_fields[label + "_entrance_id"] = INDUSTRY_SECOND_FLOOR_ENTRANCE
     answer["named_route"].update(request_fields)
     if len(origins) == len(destinations) == 1:
         try:
@@ -850,7 +857,16 @@ def campus_access_result(db, query, analysis):
     sources = ()
     places = []
     entrance_point = None
-    if "에서" not in raw and re.search(r"23동(?:의)?(?:후문|뒷문|동측통로)", raw):
+    if "에서" not in raw and industry_second_floor(raw) and re.search(r"출입구|입구|어디로들어|어느문", raw):
+        entrance = db.execute("""SELECT n.latitude,n.longitude FROM building_entrances e
+            JOIN nodes n ON n.id=e.node_id WHERE e.id=?""", (INDUSTRY_SECOND_FLOOR_ENTRANCE,)).fetchone()
+        if not entrance:
+            return None
+        places = [place for place in building_places(db) if place["building_no"] == "85"]
+        entrance_point = list(entrance)
+        message = "산학협력센터 85동 2층 북동쪽 출입구입니다. 건물 북쪽 보행로에서 연결됩니다. 개방 시간은 현장에서 확인해 주세요."
+        sources = (("출입구와 연결 보행로 지도", "https://www.openstreetmap.org/node/14002081080"),)
+    elif "에서" not in raw and re.search(r"23동(?:의)?(?:후문|뒷문|동측통로)", raw):
         message = "23동 동쪽에는 등록된 후문 위치가 없습니다. 23동을 도착지로 선택하면 등록된 보행 접근점까지 안내합니다."
     elif "에서" not in raw and (wing := engineering_rear_wing(raw)):
         entrance = db.execute("""SELECT e.name,n.latitude,n.longitude FROM building_entrances e

@@ -67,21 +67,21 @@ def find_route(conn, start_node, *, building_id=None, facility_id=None, target_n
             return False
         return key is None or schedule_allows(schedules[key], when)
 
-    doors = conn.execute("SELECT id,building_id,node_id,name,access_status,schedule_key FROM building_entrances").fetchall()
+    doors = conn.execute("SELECT id,building_id,node_id,name,access_status,schedule_key,floor FROM building_entrances")
     usable_doors = defaultdict(dict)
     closed_nodes = set()
-    for entrance, building, node, name, status, key in doors:
+    for entrance, building, node, name, status, key, floor in doors:
         if is_open(status, key):
-            usable_doors[building][node] = {"kind": "entrance", "id": entrance, "name": name}
+            usable_doors[building][node] = {"kind": "entrance", "id": entrance, "name": name, "floor": floor}
         else:
             closed_nodes.add((building, node))
 
     goals, fallback = {}, None
     if facility_id is not None:
-        item = conn.execute("SELECT building_id,node_id FROM facilities WHERE id=?", (facility_id,)).fetchone()
+        item = conn.execute("SELECT building_id,node_id,floor FROM facilities WHERE id=?", (facility_id,)).fetchone()
         if item is None:
             raise ValueError("Facility is missing")
-        building_id, room_node = item
+        building_id, room_node, room_floor = item
         if room_node is not None and (building_id, room_node) not in closed_nodes:
             goals[room_node] = {"kind": "facility", "id": facility_id}
     if building_id is not None:
@@ -91,6 +91,9 @@ def find_route(conn, start_node, *, building_id=None, facility_id=None, target_n
         name, fallback = item
         # A facility's own reachable node takes priority over a building entrance.
         entrance_goals = usable_doors[building_id]
+        if facility_id is not None and any(door["floor"] is None for door in entrance_goals.values()):
+            same_floor = {node: door for node, door in entrance_goals.items() if door["floor"] == room_floor}
+            entrance_goals = same_floor or {node: door for node, door in entrance_goals.items() if door["floor"] is None}
     else:
         if not conn.execute("SELECT 1 FROM nodes WHERE id=?", (target_node,)).fetchone():
             raise ValueError("Destination node is missing")
