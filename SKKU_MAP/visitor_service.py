@@ -935,7 +935,7 @@ def indoor_guide_result(db, query, analysis, proposed):
     if re.search(r"(?:디도|삼성학술정보관|48동)(?:의|에있는|의어느층에)?(?:지하1층|1층)?(?:출입구|입구|게이트|정문|후문)", raw):
         numbers, message, sources = ("48",), LIBRARY_ENTRANCE_GUIDE, LIBRARY_ENTRANCE_SOURCES
     else:
-        indoor_request = re.search(r"실내|통로|이어|연결|구름다리|우천|비오는|비안맞", raw)
+        indoor_request = re.search(r"실내|통로|이어|연결|구름다리|우천|비(?:가)?오|비(?:를|가)?안맞|비(?:를)?피해|비(?:를)?맞지않", raw)
         explicit_wings = set(re.findall(r"(?<!\d)(\d{2})동", raw))
         same_engineering = (len(explicit_wings) == 2 and
                             (explicit_wings <= ENGINEERING_FIRST or explicit_wings <= ENGINEERING_SECOND) and

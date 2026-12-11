@@ -53,13 +53,11 @@ def passage_guide(origin, destination):
             steps = " → ".join(f"{wing}동 {floor}층" for wing in sequence)
             return sequence, (f"{steps}. 같은 층의 연결 복도로 이동합니다. 개방 상태는 현장 안내를 확인하세요."), ()
 
-    across_bridge = ('23', '25', '26', '27')
-    if len(pair) == 2 and '23' in pair and pair <= set(across_bridge):
-        end = destination if origin == '23' else origin
-        sequence = across_bridge[:across_bridge.index(end) + 1]
-        if origin != '23':
-            sequence = sequence[::-1]
-        steps = " → ".join(f"{wing}동 {3 if wing == '23' else 2}층" for wing in sequence)
+    if engineering_bridge({origin}, {destination}):
+        across_bridge = ('21', '22', '23', '25', '26', '27')
+        direction = across_bridge if origin in ENGINEERING_FIRST else across_bridge[::-1]
+        sequence = direction[direction.index(origin):direction.index(destination) + 1]
+        steps = " → ".join(f"{wing}동 {3 if wing in ENGINEERING_FIRST else 2}층" for wing in sequence)
         return sequence, (f"{steps}. 23동↔25동 구름다리와 이어지는 복도로 이동합니다. "
                           "출입 위치는 현장 표지에서 확인하세요."), BRIDGE_SOURCES
 
