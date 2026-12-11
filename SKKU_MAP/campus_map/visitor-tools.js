@@ -358,10 +358,17 @@ window.VisitorTools = (() => {
 
   function searchCampusAdvisory() {
     const question = $("place-query").value.trim();
-    if (!served || state.mode !== "facility" ||
-        !/셔틀|스쿨버스|통학버스|(?:인자|자인)버스|흡연|담배.*피|구름다리|(?:23|25)\s*동.*(?:후문|뒷문|동측\s*통로)|(?:31|32|51|61|62)\s*동.*(?:실내|통로|연결)/.test(question)) {
-      return false;
+    if (state.mode !== "facility" || !question) return false;
+    const action = /어디|위치|어떻게|빌리|빌릴|빌려|대여|반납|할\s*(?:수|곳)|쓸\s*(?:수|곳)|뽑을|가능|충전기|보조배터리|충전돼지|스터디룸|노트북존/.test(question);
+    if (!served) {
+      if (!action) return false;
+      const guide = StudentSearch.lookup(question, byNumber);
+      if (!guide || guide.namedRoute) return false;
+      showGuide(guide);
+      return true;
     }
+    const advisory = /셔틀|스쿨버스|통학버스|(?:인자|자인)버스|흡연|담배.*피|구름다리|(?:23|25)\s*동.*(?:후문|뒷문|동측\s*통로)|(?:31|32|51|61|62)\s*동.*(?:실내|통로|연결)/.test(question);
+    if (!advisory && (!action || resultRows().length)) return false;
     searchServer(false, question);
     return true;
   }
@@ -413,6 +420,7 @@ window.VisitorTools = (() => {
       }
       if (request !== controller) return;
       if (useAI && result.analysis.fallback_reason !== "private_input" &&
+          !result.analysis.amenity &&
           !["campus-indoor-guide", "campus-route", "campus-advisory"].includes(result.analysis.source)) {
         const guide = StudentSearch.lookup(q, byNumber);
         if (guide && (!guide.namedRoute || result.match_type === "empty" || networkFallback)) {

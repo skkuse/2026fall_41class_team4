@@ -9,6 +9,16 @@ from urllib.parse import urlsplit
 SOURCE = Path(__file__).with_name("campus_guides.json")
 SOURCE_PATH = "SKKU_MAP/data/campus_guides.json"
 CHECKED_ON = "2026-12-04"
+RENTAL_ACTION = r"대여|빌리|빌릴|빌려|빌려줄|반납|어디|위치"
+AMENITY_GUIDES = (
+    ("power-bank-rental", re.compile(
+        rf"(?:충전기|보조배터리|충전돼지).*(?:{RENTAL_ACTION})|(?:{RENTAL_ACTION}).*(?:충전기|보조배터리|충전돼지)"
+        r"|^(?:충전기|보조배터리|충전돼지)$")),
+    ("student-equipment-rental", re.compile(rf"(?:우산|물품).*(?:{RENTAL_ACTION})|(?:{RENTAL_ACTION}).*(?:우산|물품)")),
+    ("group-study-room", re.compile(r"스터디룸|(?:팀플|조모임|조별과제).*(?:할곳|장소|공간|가능|어디|예약)")),
+    ("laptop-study", re.compile(r"노트북존|노트북.*(?:공부|열람|좌석)|(?:공부|열람|좌석).*노트북")),
+)
+AMENITY_GUIDE_KEYS = frozenset(key for key, _ in AMENITY_GUIDES)
 
 
 def install(conn):
@@ -57,6 +67,10 @@ def install(conn):
 
 
 def guide_key(text):
+    if not re.search(r"말고|제외|만드는|만들어|수리|구매|사는곳|판매", text):
+        for key, pattern in AMENITY_GUIDES:
+            if pattern.search(text):
+                return key
     if re.fullmatch(r"(?:교내|학교|자과캠|자연과학캠퍼스)?장애(?:학생)?지원(?:센터)?"
                     r"(?:(?:은|는|이|가|을|를)?(?:어디(?:야|에?있어|서받을수있어|서받아)?|"
                     r"위치(?:알려줘)?|받는곳|문의(?:처)?|연락처|안내(?:해줘)?|신청(?:방법)?))?", text):
@@ -77,7 +91,7 @@ def guide_key(text):
         return "student-id"
     if re.search(r"(?:재학|성적|졸업|휴학|재적|수료|학위수여)증명서|학생증명발급", text):
         return "certificate"
-    if re.search(r"분실물|유실물|습득물", text):
+    if re.search(r"분실물|유실물|습득물|(?:물건|지갑|가방|휴대폰|핸드폰).*(?:잃어버|분실|두고왔)", text):
         return "lost-property"
     if re.search(r"학생지원팀.*(?:전화|번호|연락처|문의|위치|어디)", text):
         return "student-support"

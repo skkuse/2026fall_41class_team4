@@ -10,7 +10,7 @@ import unicodedata
 
 from routing import KST
 from campus_advisory import campus_advisory_result
-from data.campus_guides import get_guide, guide_key
+from data.campus_guides import AMENITY_GUIDE_KEYS, get_guide, guide_key
 from data.engineering_walk import ENGINEERING_REAR_ENTRANCES
 from data.floor_links import segment_endpoints
 from data.indoor_connections import (ACCESSIBLE_RESTROOM_BUILDINGS, ACCESSIBLE_RESTROOM_SOURCE, BRIDGE_SOURCES,
@@ -543,6 +543,23 @@ def restaurant_catalog_result(db, request, text, kind, category, intent=None):
             "message":"", "answer":answer}
 
 
+def amenity_facility_keyword(raw):
+    if re.search(r"말고|제외|만드는|수리|원리", raw):
+        return ""
+    for pattern, keyword in (
+            (r"^(?:atm|현금인출기)$|(?:atm|현금인출기).*(?:어디|위치|있어)|현금(?:을)?(?:뽑|인출)", "ATM"),
+            (r"^(?:제세동기|aed)$|(?:심장충격기|제세동기|aed).*(?:어디|위치|있어|찾|가까)", "제세동기"),
+            (r"(?:프린트|인쇄|출력).*(?:할곳|하는곳|하고싶|할수있|가능|어디)|(?:어디(?:서|에)?).*(?:프린트|인쇄|출력)", "인쇄"),
+            (r"(?:음료|물)(?:를|을)?뽑을곳|(?:음료|물)(?:를|을)?뽑을수있|자판기.*(?:어디|위치|있어)", "자판기"),
+            (r"(?:편의점|매점).*(?:어디|위치|있어|찾)|(?:어디|가까운).*(?:편의점|매점)", "편의점"),
+            (r"(?:조용히|혼자)공부(?:할|하는)곳|열람실.*(?:어디|위치|있어)", "열람실"),
+            (r"컴퓨터(?:를)?(?:쓸곳|쓸수있|사용할곳)|pc실.*(?:어디|위치|있어)", "PC실"),
+    ):
+        if re.search(pattern, raw):
+            return keyword
+    return ""
+
+
 def scoped_facility_keyword(text):
     raw = normalize(text)
     scope = re.search(r"(?:[12]공|공학관|\d{2}동)", raw)
@@ -851,9 +868,11 @@ def search(db, request):
                 "relaxed_conditions": [], "message": "",
                 "answer": {"text": "장소 이름이나 필요한 일을 입력해 주세요.", "references": []}}
     direct_guide = guide_key(raw)
+    amenity_keyword = amenity_facility_keyword(raw) if kind == "facility" or use_ai else ""
     if casual_meal:
         intent = None
-    scope = ("restaurant" if casual_meal else "guide" if direct_guide == "disability-support"
+    scope = ("restaurant" if casual_meal else "guide" if direct_guide in AMENITY_GUIDE_KEYS or direct_guide == "disability-support"
+             else "facility" if amenity_keyword
              else intent["scope"] if intent else kind)
     if scope == "route":
         return {"query": asdict(query), "match_type": "empty", "places": [], "analysis": analysis,
@@ -898,6 +917,8 @@ def search(db, request):
         scope = "help"
     explicit_meal = meal_preference(raw, "general")
     facility = named_facility(db, text, keyword) if not (explicit_meal or explicit_dish or store_term) and scope not in {"out_of_scope", "tour", "help"} else ""
+    if not facility and amenity_keyword and scope == "facility":
+        facility = normalize(amenity_keyword)
     if not facility and scope == "facility":
         facility = scoped_facility_keyword(text)
     if facility:
@@ -909,7 +930,9 @@ def search(db, request):
     if guide:
         places = [place for kind, identifier in guide["places"] if (place := get_place(db, kind, identifier))]
         return {"query": asdict(SearchQuery("facility", text.strip(), "", None)), "match_type": "exact",
-                "places": places, "analysis": {**analysis, "guide": guide["key"]}, "relaxed_conditions": [], "message": "",
+                "places": places, "analysis": {**analysis, "guide": guide["key"],
+                                               **({"amenity": True} if key in AMENITY_GUIDE_KEYS else {})},
+                "relaxed_conditions": [], "message": "",
                 "answer": {"text": guide["text"], "sources": guide["sources"],
                            "references": [{"kind": place["kind"], "id": place["id"]} for place in places]}}
     restaurant_area = restaurant_scope(raw) if scope == "restaurant" else "all"
@@ -1044,6 +1067,8 @@ def search(db, request):
         LOCATION_WORDS.search(text) and not nearby_dish(text, query.terms, target))
     answer = search_answer(places, match_type, message,
                            show_address="with_menu" if want_address and store_term and explicit_dish else want_address)
+    if amenity_keyword and scope == "facility" and places:
+        answer["show_pins"] = True
     if casual_meal and places:
         area = "교외 식당" if outside_default or restaurant_area == "outside" else "학교 식당"
         answer["text"] = f"{area}에서 등록 가격을 확인한 한 끼 메뉴입니다. " + answer["text"]
