@@ -13,6 +13,7 @@ window.VisitorTools = (() => {
   map.createPane("walking-route").style.zIndex = "480";
   let request, routeRequest, routeBounds, routeVersion = 0, tourIndex = 0;
   let previousAIQuestion = "";
+  let previousRecommendationIds = [];
   let mealRequest, mealFilterKey;
 
   async function api(path, data, signal) {
@@ -368,7 +369,26 @@ window.VisitorTools = (() => {
       return true;
     }
     const advisory = /셔틀|스쿨버스|통학버스|(?:인자|자인)버스|흡연|담배.*피|구름다리|(?:23|25)\s*동.*(?:후문|뒷문|동측\s*통로)|(?:31|32|51|61|62)\s*동.*(?:실내|통로|연결)/.test(question);
-    if (!advisory && (!action || resultRows().length)) return false;
+    const libraryGuide = /컴넷|북\s*라운지|시네마\s*룸|솦\s*:?\s*공방|셀프\s*스튜디오|랩\s*스페이스|lab\s*space|(?:idea|아이디어)\s*(?:lab|랩)|멀티미디어|스터디\s*(?:룸|실)\s*\d+\s*[-–—−]\s*\d+|(?:디도|도서관|학술정보관|48\s*동).*(?:층별|뭐\s*(?:가\s*)?있|대출|반납|좌석|게이트|영화|상영|qr|컴퓨터|pc|피씨|피시)/i.test(question);
+    const study = /팀플|조별|조모임|(?:같이|여럿이)\s*(?:과제|공부|회의)|그룹\s*(?:과제|스터디)|줌|zoom|webex|웨벡스|(?:화상|온라인|비대면)\s*(?:수업|강의|회의|면접)|인강/i.test(question)
+      && /곳|자리|공간|장소|어디|스터디룸|노트북존|컴넷/.test(question);
+    if (!advisory && !libraryGuide && !study && (!action || resultRows().length)) return false;
+    searchServer(false, question);
+    return true;
+  }
+
+  function searchMealRecommendation() {
+    if (!served || state.mode !== "restaurant") return false;
+    const question = $("place-query").value.trim();
+    const compact = question.toLowerCase().replace(/\s+/g, "");
+    if (!/(?:추천|골라)(?:해줘|해주세요|해줄래|줘|주세요|줄래)?[?!.]*$/.test(compact)) return false;
+    searchServer(false, question);
+    return true;
+  }
+
+  function searchRegisteredFallback() {
+    const question = $("place-query").value.trim();
+    if (!served || state.mode === "tour" || !question || resultRows().length) return false;
     searchServer(false, question);
     return true;
   }
@@ -409,7 +429,7 @@ window.VisitorTools = (() => {
     span.textContent = useAI ? "등록된 장소에서 추천을 찾는 중" : "검색 중";
     try {
       let result, networkFallback = false;
-      const payload = {q,kind:mode,use_ai:useAI,...options};
+      const payload = {q,kind:mode,use_ai:useAI,previous_recommendation_ids:previousRecommendationIds,...options};
       if (followUp && previousAIQuestion) payload.previous_question = previousAIQuestion;
       try {
         result = await api("search",payload,controller.signal);
@@ -419,9 +439,11 @@ window.VisitorTools = (() => {
         result = await api("search",{...payload,use_ai:false},controller.signal);
       }
       if (request !== controller) return;
+      const recommendation = result.answer?.recommendation;
+      previousRecommendationIds = recommendation ? result.places.map(place => place.id) : [];
       if (useAI && result.analysis.fallback_reason !== "private_input" &&
           !result.analysis.amenity &&
-          !["campus-indoor-guide", "campus-route", "campus-advisory"].includes(result.analysis.source)) {
+          !["campus-indoor-guide", "campus-route", "campus-advisory", "campus-room"].includes(result.analysis.source)) {
         const guide = StudentSearch.lookup(q, byNumber);
         if (guide && (!guide.namedRoute || result.match_type === "empty" || networkFallback)) {
           return await showGuide(guide);
@@ -481,16 +503,19 @@ window.VisitorTools = (() => {
       const sources = result.answer?.sources || [];
       const source = result.analysis.fallback_reason === "private_input" ?
         "위치 좌표나 연락처가 포함되어 일반 검색으로 처리했습니다." :
+        result.analysis.answer_review === "applied" ? "등록 검색 결과를 AI로 검토했습니다." :
         result.analysis.source === "campus-alias" ? "등록된 교내 별칭" :
         result.analysis.source === "catalog" ? "등록 자료로 확인한 답변" :
         result.analysis.source === "campus-route" ? "등록 보행로로 계산한 경로" :
         result.analysis.source === "campus-indoor-guide" ? "도면·출입 안내 자료" :
+        result.analysis.search_expansion ? "등록 검색어 · " + result.analysis.search_expansion :
         sources.length ? "성균관대 공식 안내" : result.analysis.source === "openai" ? "등록 자료로 확인한 AI 추천" :
         networkFallback || result.analysis.fallback_reason ? "일반 검색 결과를 표시합니다." : "";
       const alternative = result.relaxed_conditions?.length ? "완화 조건 · " + result.relaxed_conditions.join(", ") : "";
       span.textContent = [source, useAI ? "" : result.message, alternative].filter(Boolean).join(" · ");
-      if (result.answer && (useAI || sources.length || result.answer.show_pins || result.answer.named_route ||
-          result.analysis.source === "campus-access-guide")) {
+      if (result.answer && (useAI || recommendation || result.analysis.search_expansion || result.analysis.food_profile ||
+          sources.length || result.answer.show_pins || result.answer.named_route ||
+          ["campus-access-guide", "campus-room"].includes(result.analysis.source))) {
         const visible = new Map(resultRows().map(place => [place.kind + "/" + place.id, place]));
         const buttons = result.answer.references.flatMap(ref => {
           const place = visible.get(ref.kind + "/" + ref.id);
@@ -499,6 +524,9 @@ window.VisitorTools = (() => {
           return place ? [action(label, () => choose(place))] : [];
         });
         showAnswer(result.answer.text, buttons, sources);
+        if (recommendation?.can_retry) {
+          $("answer-places").append(action("다른 식당 추천", () => searchServer(useAI, q)));
+        }
         if (useAI && result.analysis.meal?.limit_minutes) {
           $("answer-places").append(mealOriginControl(q));
         }
@@ -609,6 +637,21 @@ window.VisitorTools = (() => {
       $("tour-stop-tip").textContent = stop.tour_tip;
       $("tour-stop-source").textContent = stop.tour_source.label;
       $("tour-stop-source").href = stop.tour_source.url;
+      const highlights = stop.tour_highlights || [];
+      $("tour-stop-highlights").hidden = !highlights.length;
+      $("tour-stop-highlights").open = false;
+      $("tour-library-booking").hidden = stop.number !== "48";
+      $("tour-stop-highlights-list").replaceChildren(...highlights.flatMap(({title, text, source}) => {
+        const detail = html("dd", text);
+        if (source) {
+          const link = html("a", source.label);
+          link.href = source.url;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          detail.append(" ", link);
+        }
+        return [html("dt", title), detail];
+      }));
       $("tour-controls").hidden = false;
       $("tour-back").disabled = tourIndex === 0;
       $("tour-next").textContent = tourIndex === tourPlaces.length-1 ? "투어 마치기" : "다음 장소";
@@ -904,7 +947,8 @@ window.VisitorTools = (() => {
         for (const stop of result.places) {
           const building = byNumber.get(stop.building_no);
           if (building && stop.tour_source) tourPlaces.push({...building, description: stop.tour_description,
-            tour_title: stop.tour_title, tour_tip: stop.tour_tip, tour_source: stop.tour_source});
+            tour_title: stop.tour_title, tour_tip: stop.tour_tip, tour_source: stop.tour_source,
+            tour_highlights: stop.tour_highlights});
         }
         if (!tourPlaces.length) throw new Error("Empty tour");
         $("tour-intro-text").textContent = `학생회관에서 시작해 학생증, 학식, 도서관, 강의실을 ${tourPlaces.length}곳에서 익혀 보세요.`;
@@ -921,7 +965,8 @@ window.VisitorTools = (() => {
     showAIAvailability("AI 검색은 실행된 서비스에서 사용할 수 있습니다.", {link:true});
     $("tour-intro-text").textContent = "신입생 투어는 실행된 서비스에서 이용할 수 있습니다.";
   }
-  return {tourPlaces, clear, selected, cancelSearch, searchAI:() => searchServer(true), searchCampusAdvisory, useMealLocation,
+  return {tourPlaces, clear, selected, cancelSearch, searchAI:() => searchServer(true), searchCampusAdvisory,
+    searchMealRecommendation, searchRegisteredFallback, useMealLocation,
     applyMealFilters, clearMealFilters, showSchoolMeals,
-    resetConversation: () => { previousAIQuestion = ""; }};
+    resetConversation: () => { previousAIQuestion = ""; previousRecommendationIds = []; }};
 })();

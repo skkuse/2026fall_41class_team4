@@ -136,6 +136,11 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
 #tour-stop-title { font-size: .92rem; margin: 0 0 5px; }
 #tour-stop-tip { margin: 0 0 5px; font-size: .85rem; line-height: 1.5; }
 #tour-stop-source { font-size: .85rem; color: #1c644e; }
+#tour-stop-highlights { margin-top: 10px; font-size: .85rem; line-height: 1.5; }
+#tour-stop-highlights summary { cursor: pointer; font-weight: 700; }
+#tour-stop-highlights dt { font-weight: 700; }
+#tour-stop-highlights dd { margin: 2px 0 10px; }
+#tour-stop-highlights a { color: var(--green-deep); text-underline-offset: 3px; }
 #discovery-results { display: grid; padding: 2px 14px 12px; }
 .place-result { border: 0; border-bottom: 1px solid #e7eee9; background: #fff; display: grid; grid-template-columns: minmax(0,1fr) auto; text-align: left; gap: 2px 8px; min-height: 58px; padding: 9px 7px; }
 .place-result:hover { background: #f0f6f1; }

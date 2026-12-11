@@ -953,7 +953,10 @@ $("place-search").onsubmit = event => {
   clearDetail();
   render();
   if ($("ai-search").checked && !$("ai-search").disabled) window.VisitorTools?.searchAI();
-  else if (!window.VisitorTools?.searchCampusAdvisory()) window.VisitorTools?.applyMealFilters();
+  else if (!window.VisitorTools?.searchCampusAdvisory() && !window.VisitorTools?.searchMealRecommendation() &&
+           !window.VisitorTools?.searchRegisteredFallback()) {
+    window.VisitorTools?.applyMealFilters();
+  }
 };
 $("ai-search").onchange = () => {
   window.VisitorTools?.cancelSearch();

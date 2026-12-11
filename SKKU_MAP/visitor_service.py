@@ -5,18 +5,22 @@ from dataclasses import asdict, replace
 from datetime import datetime, timedelta
 from difflib import SequenceMatcher
 import math
+from random import sample
 import re
 import unicodedata
 
 from routing import KST
 from campus_advisory import campus_advisory_result
-from data.campus_guides import AMENITY_GUIDE_KEYS, get_guide, guide_key
+from data.campus_guides import (AMENITY_GUIDE_KEYS, LIBRARY_GUIDE_KEYS, LIBRARY_TOUR_KEYS,
+                                OTHER_CAMPUS, STUDY_GUIDE_KEYS, get_guide, guide_key, purpose_guide_choices)
 from data.engineering_walk import ENGINEERING_REAR_ENTRANCES
 from data.floor_links import segment_endpoints
 from data.indoor_connections import (ACCESSIBLE_RESTROOM_BUILDINGS, ACCESSIBLE_RESTROOM_SOURCE, BRIDGE_SOURCES,
                                     ENGINEERING_ENTRANCE_SOURCE, LIBRARY_ENTRANCE_GUIDE, LIBRARY_ENTRANCE_SOURCES,
                                     SCIENCE_BUILDINGS, engineering_bridge, passage_guide)
 from data.restaurant_distance import distance
+from data.tour_stops import TOUR
+from food_profiles import CAFE_DESSERT, EXTRA_MENU, requested_profile
 from meal_context import DIET_LABEL, EXTRAS, preference as meal_preference, priority as meal_priority
 from restaurant_hours import active_hours
 
@@ -25,7 +29,8 @@ from visitor_repository import (DATABASE, ROOT, building_places, campus_map, dat
 from visitor_routes import route, walking_steps
 
 from visitor_ai import (AI_CONFIG, AI_TIME_BUDGET, AIUnavailable, ai_status,
-                        contains_private_input, interpret_question, private_free_text)
+                        contains_private_input, interpret_question, match_registered_purpose, private_free_text,
+                        review_search_answer)
 from meal_duration import EXPLICIT_TOTAL, ONE_WAY, ROUND_TRIP, TRAVEL_ONLY, normalize_meal_times, parse_time_fields
 from meal_search import MAX_MINUTES, MealForm, MealInputError, NamedOrigin, Point, estimate_meal, in_time_budget, parse_meal_form
 from search import SearchQuery, matching_menus, normalize, parse_menu_budget, prepare_search
@@ -33,32 +38,6 @@ from visitor_catalog import (CatalogQuery, catalog_answer, resolve_catalog_query
                              restaurant_in_scope, restaurant_scope, sale_menu)
 
 
-TOUR = (
-    ("03", "학생지원팀과 학식 위치 익히기",
-     "1층 학생지원팀에서 일반 학생증과 재발급을 문의할 수 있습니다. 같은 층의 행단골은 수업 사이에 들르기 좋은 학생식당입니다.",
-     "학기 중 식당 운영 시간은 학교 편의시설 안내에서 확인하세요.",
-     "학생증 안내", "https://www.skku.edu/skku/campus/support/welfare_07.do"),
-    ("04", "학생증 수령과 보건 지원",
-     "체크카드형 학생증의 교내 방문 수령은 2층 우리은행 출장소로 안내됩니다. 몸이 불편할 때 이용하는 건강센터는 1층에 있습니다.",
-     "체크카드형 학생증을 신청했다면 해당 학기 공지에서 수령 가능일과 준비물을 확인하세요.",
-     "자연과학캠퍼스 편의시설", "https://www.skku.edu/skku/campus/support/welfare_02.do"),
-    ("48", "도서관과 학생성공센터",
-     "삼성학술정보관 1층에는 학생성공센터가 있고 3층에는 일반자료실과 장애학생지원센터가 있습니다.",
-     "도서관에 들어가기 전에 킹고-M에서 모바일 학생증을 열어 두세요.",
-     "학생성공센터 위치", "https://success.skku.edu/success/location_suwon.do"),
-    ("31", "시간표의 호실 찾아보기",
-     "제1과학관 31동을 예로 들어 건물 번호, 층, 호실 순으로 수업 장소를 찾는 방법을 익힙니다.",
-     "시간표에 적힌 호실 번호를 검색하고 상세 화면에서 해당 층 도면을 열어 보세요.",
-     "자연과학캠퍼스 편의시설 안내도", "https://support.skku.edu/support/convenience_suwon.do"),
-    ("51", "기초학문관의 PC실 확인하기",
-     "기초학문관 51동 1층에는 학교가 안내하는 자연과학대학 PC실이 있습니다.",
-     "과제나 실습을 준비할 때 쓸 수 있도록 위치와 운영 안내를 확인해 두세요.",
-     "PC실 공식 안내", "https://www.skku.edu/skku/campus/support/welfare_02.do"),
-    ("85", "산학협력센터 위치 익히기",
-     "산학협력센터는 학과나 프로그램에서 별도로 안내한 행사와 상담 장소를 찾아갈 때 건물명으로 검색할 수 있습니다. 1층에는 ATM이 있습니다.",
-     "행사에 갈 때는 공지에 적힌 건물명과 호실을 함께 확인하세요.",
-     "자연과학캠퍼스 편의시설", "https://www.skku.edu/skku/campus/support/welfare_02.do"),
-)
 SUGGESTED_FACILITIES = ("복사실", "일반자료실", "PC실", "편의점", "우체국", "분실물센터")
 SUGGESTION_QUERIES = {"추천", "추천해줘", "추천해주세요", "시설추천", "교내시설추천", "식당추천", "주변식당추천", "근처식당추천"}
 CASUAL_MEAL = re.compile(
@@ -73,12 +52,22 @@ SPOKEN_SUFFIX = re.compile(r"\s*(?:어디(?:에서|서)?\s*(?:먹(?:을까|지|�
 
 
 def tour(db):
-    by_number = {p["building_no"]: p for p in facility_places(db) if p["kind"] == "building"}
+    by_number = {p["building_no"]: p for p in building_places(db)}
     places = [
         {**by_number[number], "tour_title": title, "tour_description": description,
-         "tour_tip": tip, "tour_source": {"label": label, "url": url}}
-        for number, title, description, tip, label, url in TOUR if number in by_number
+         "tour_tip": tip, "tour_source": {"label": label, "url": url},
+         "tour_highlights": [
+             {"title": name, "text": text, **({"source": {"label": source[0], "url": source[1]}} if source else {})}
+             for name, text, source in highlights
+         ]}
+        for number, title, description, tip, (label, url), highlights in TOUR if number in by_number
     ]
+    library = next((place for place in places if place["building_no"] == "48"), None)
+    if library:
+        library["tour_highlights"] = [
+            {"title": guide["title"], "text": guide["text"]}
+            for key in (*LIBRARY_TOUR_KEYS, "library-public-pc") if (guide := get_guide(db, key))
+        ]
     return {"name": "신입생 캠퍼스 첫걸음", "places": places}
 
 
@@ -248,7 +237,9 @@ def facility_target(db, question, term, target):
     for building, alias in db.execute("SELECT building_id,alias FROM aliases"):
         names[normalize(alias)].add(building)
     anchor = max((name for name in names if
-                  (len(name) >= 3 or name == term or name in {"1공", "2공"}) and name in raw),
+                  (len(name) >= 3 or name == term or name in {"1공", "2공"} or
+                   any(name + suffix in raw for suffix in ("에서", "안에서", "내에서", "근처", "안에", "에도", "에있는")))
+                  and name in raw),
                  key=len, default="")
     if not anchor:
         number = re.search(r"(?<!\d)(\d{2})\s*동", question)
@@ -265,7 +256,7 @@ def facility_target(db, question, term, target):
 
 
 def rank_places(db, query, plan, meal_form, category, suggest, *, target="general", meal_style="", store_term="",
-                restaurant_area="all"):
+                restaurant_area="all", food_profile=None):
     kind = query.kind
     place_rows = restaurant_places(db) if kind == "restaurant" else facility_places(db)
     origin = meal_origin(db, plan.origin) if plan else None
@@ -300,6 +291,8 @@ def rank_places(db, query, plan, meal_form, category, suggest, *, target="genera
         if category and place["category"] != category:
             continue
         if kind == "restaurant" and not restaurant_in_scope(place, restaurant_area):
+            continue
+        if food_profile and not re.search(food_profile.categories, place["category"]):
             continue
         if kind == "facility":
             building_id = place["id"] if place["kind"] == "building" else place["building_id"]
@@ -347,7 +340,11 @@ def rank_places(db, query, plan, meal_form, category, suggest, *, target="genera
         if not dish and not rank and (rooms or closeness < .68):
             continue
         if kind == "restaurant":
-            if meal_style:
+            if food_profile:
+                menus = [menu for menu in place["menus"] if re.search(food_profile.menus, normalize(menu["name"]))
+                         and not EXTRA_MENU.search(menu["name"])
+                         and not (food_profile.key == "cafe" and CAFE_DESSERT.search(menu["name"]))]
+            elif meal_style:
                 priced = (sale_menu(menu, place, canonical_dish, meal_only=True) for menu in place["menus"])
                 ranked = [(meal_priority(canonical_dish(menu["name"]), meal_style), menu) for menu in priced
                           if menu and (query.max_price is None or menu["price"] <= query.max_price)]
@@ -374,15 +371,16 @@ def rank_places(db, query, plan, meal_form, category, suggest, *, target="genera
             if meal_style:
                 fixed = menus
             else:
-                priced = (sale_menu(menu, place, canonical_dish) for menu in menus)
+                priced = (sale_menu(menu, place, canonical_dish, meal_only=bool(food_profile and food_profile.meal_only))
+                          for menu in menus)
                 fixed = sorted((menu for menu in priced if menu), key=lambda row: row["price"])
             eligible = [row for row in fixed if query.max_price is None or row["price"] <= query.max_price]
-            if query.max_price is not None and not eligible:
+            if (query.max_price is not None or food_profile) and not eligible:
                 continue
             place["matching_menu"] = eligible[:2]
             if reference and place["latitude"] is not None:
                 place["reference_distance_m"] = round(distance(reference, (place["latitude"], place["longitude"])))
-            if not term and not origin and place.get("reference_distance_m", math.inf) > 1000:
+            if not term and not origin and not food_profile and place.get("reference_distance_m", math.inf) > 1000:
                 continue
         if origin:
             if place["latitude"] is None:
@@ -417,6 +415,69 @@ def building_label(place):
         return name
     suffix = f"{number}동"
     return f"{name.removesuffix(suffix).rstrip()} {suffix}"
+
+
+def registered_search_terms(db, query):
+    if query.kind == "restaurant":
+        rows = db.execute("SELECT DISTINCT category FROM restaurants")
+    else:
+        rows = db.execute("""SELECT category FROM facilities WHERE category NOT IN ('기타', '예비')
+                             UNION SELECT keyword FROM facility_services
+                             UNION SELECT alias FROM aliases""")
+    raw = normalize(query.text)
+    if re.search(r"말고|제외|빼고|아닌", raw):
+        return []
+    terms = {part for label, in rows
+             for value in (label, *re.split(r"[,·/]", label))
+             if len(part := normalize(value)) >= 2 and part != query.terms and part in raw}
+    return sorted(terms, key=lambda term: (-len(term), term))[:3]
+
+
+def review_compound_result(result, enabled):
+    if not enabled or result["match_type"] != "exact" or not result["places"]:
+        return result
+    question = result["query"]["text"]
+    raw = normalize(question)
+    analysis = result["analysis"]
+    answer = result["answer"]
+    conditions = (
+        result["query"]["max_price"] is not None or bool(re.search(r"가격|예산|이하|미만", raw)),
+        bool(analysis.get("meal", {}).get("limit_minutes") or re.search(r"왕복|이동시간|거리|\d+분", raw)),
+        bool(re.search(r"영업|주문마감|브레이크타임|[오새][전후벽]|(?:오늘|지금).*열", raw)),
+        bool(re.search(r"말고|제외|비교|그중|그가운데", raw)),
+        bool(re.search(r"우천|비안맞|비를피|실내|휠체어|엘리베이터", raw)),
+        bool(re.search(r"교내|교외|근처|(?:층|호실)|최저가|제일가까|가장가까", raw)),
+    )
+    if sum(conditions) < 2:
+        return result
+    if analysis.get("operation") or answer.get("named_route"):
+        sentences = answer["text"].splitlines()[:6]
+        if table := answer.get("table"):
+            sentences.extend(" · ".join(f"{column} {cell}" for column, cell in zip(table["columns"], row)
+                                        if cell not in ("", None)) for row in table["rows"][:4])
+        if route := answer.get("named_route", {}).get("preview"):
+            sentences.append(f'계산된 도보 거리 약 {route["distance"]}m입니다.')
+    else:
+        sentences = [search_answer([p], "exact", "")["text"] for p in result["places"][:3]]
+    evidence = {str(index): line for index, line in enumerate(sentences, 1)
+                if line and len(line) <= 450 and not contains_private_input(line)}
+    if not evidence:
+        return result
+    try:
+        selected = review_search_answer(question, [{"key": key, "text": line} for key, line in evidence.items()])
+        if (not isinstance(selected, list) or not 1 <= len(selected) <= len(evidence)
+                or not all(isinstance(key, str) and key in evidence for key in selected)):
+            analysis["answer_review"] = "fallback"
+            return result
+        chosen = [evidence[key] for key in list(dict.fromkeys(selected))[:2]]
+        detail = answer["text"]
+        for line in chosen:
+            detail = detail.replace(line, "", 1).strip()
+        answer["text"] = "\n".join(filter(None, (" ".join(chosen), detail)))
+        analysis["answer_review"] = "applied"
+    except (AIUnavailable, OSError, ValueError):
+        analysis["answer_review"] = "fallback"
+    return result
 
 
 def search_answer(places, match_type, message, *, show_address=False):
@@ -461,6 +522,117 @@ def search_answer(places, match_type, message, *, show_address=False):
     if sources:
         answer["sources"] = list(sources.values())
     return answer
+
+
+def campus_guide_result(db, text, analysis, guide, amenity=False):
+    places = [place for kind, identifier in guide["places"] if (place := get_place(db, kind, identifier))]
+    return {"query": asdict(SearchQuery("facility", text.strip(), "", None)), "match_type": "exact",
+            "places": places, "analysis": {**analysis, "guide": guide["key"], **({"amenity": True} if amenity else {})},
+            "relaxed_conditions": [], "message": "",
+            "answer": {"text": guide["text"], "sources": guide["sources"],
+                       "references": [{"kind": place["kind"], "id": place["id"]} for place in places]}}
+
+
+def can_use_study_guide(db, text):
+    raw = normalize(text)
+    if OTHER_CAMPUS.search(raw) or re.search(r"말고|제외|앱설치|설치하는방법|수리|구매", raw):
+        return False
+    _, buildings, rooms, _ = facility_target(db, text, "", "facility")
+    if rooms:
+        return False
+    return not buildings or any(row[0] in buildings for row in
+                                db.execute("SELECT id FROM buildings WHERE building_no='48'"))
+
+
+FACILITY_SERVICE_PURPOSES = {
+    "인쇄": "PDF, 과제 또는 문서를 종이에 출력하거나 종이 문서를 복사",
+    "ATM": "카드로 현금을 인출하거나 현금자동입출금기 찾기",
+    "편의점": "음료나 간식, 생활용품을 매장에서 구매",
+    "자판기": "기계에서 물이나 음료를 뽑아 마시기",
+    "제세동기(AED)": "응급 상황에서 심장충격기(AED) 위치 확인",
+    "PC실": "개인 기기 없이 학교에서 제공하는 컴퓨터를 사용할 장소 찾기",
+}
+
+
+def registered_purpose_result(db, text, analysis):
+    raw = normalize(text)
+    if (OTHER_CAMPUS.search(raw)
+            or re.search(r"디도말고|제외|고장|수리|설치하는|앱설치|만드는|원리|분해|자가제작", raw)
+            or not re.search(r"곳|자리|공간|장소|어디|실있|방있|데있|빌릴|빌리고|하고싶|뽑고|필요", raw)):
+        return None
+    _, buildings, rooms, _ = facility_target(db, text, "", "facility")
+    if rooms:
+        return None
+    options = purpose_guide_choices(db, can_use_study_guide(db, text))
+    available_guides = {}
+    for option in options:
+        guide = get_guide(db, option["key"])
+        if guide is not None:
+            available_guides[guide["key"]] = guide
+    if buildings:
+        for key, guide in available_guides.items():
+            if key in STUDY_GUIDE_KEYS:
+                continue
+            guide["places"] = [(kind, identifier) for kind, identifier in guide["places"]
+                               if (place := get_place(db, kind, identifier)) and
+                               (place["id"] if kind == "building" else place["building_id"]) in buildings]
+        options = [option for option in options if option["key"] in STUDY_GUIDE_KEYS
+                   or available_guides.get(option["key"], {}).get("places")]
+    target_places = defaultdict(list)
+    for place in facility_places(db):
+        if place["kind"] != "facility" or buildings and place["building_id"] not in buildings:
+            continue
+        registered = {place["category"], *place.get("keywords", ())}
+        for keyword in registered & FACILITY_SERVICE_PURPOSES.keys():
+            target_places[keyword].append(place)
+    options.extend({"key": f"service:{keyword}", "title": keyword, "purpose": FACILITY_SERVICE_PURPOSES[keyword]}
+                   for keyword in sorted(target_places))
+    if not options:
+        return None
+    try:
+        chosen = match_registered_purpose(text, options)
+    except (AIUnavailable, OSError, ValueError):
+        return None
+    if not any(option["key"] == chosen for option in options):
+        return None
+    evidence = {**analysis, "guide_match": "registered-ai"}
+    if not chosen.startswith("service:"):
+        if guide := available_guides.get(chosen):
+            return campus_guide_result(db, text, evidence, guide, True)
+        return None
+    keyword = chosen.removeprefix("service:")
+    places = target_places[keyword]
+    for place in places:
+        place["recommendation_reason"] = "등록 정보 · " + keyword
+    answer = search_answer(places, "exact", "")
+    answer["show_pins"] = True
+    query = SearchQuery("facility", text.strip(), normalize(keyword), None)
+    return {"query": asdict(query), "match_type": "exact", "places": places,
+            "analysis": {**evidence, "amenity": True, "facility_service": keyword},
+            "relaxed_conditions": [], "message": "", "answer": answer}
+
+
+def named_study_room_result(db, query, analysis):
+    text = unicodedata.normalize("NFKC", query.text)
+    number = re.search(r"스터디\s*(?:룸|실)\s*(\d{1,2})\s*[-–—−]\s*(\d{1,2})(?!\d)", text)
+    if not number:
+        return None
+    term = "스터디룸" + "-".join(number.groups())
+    _, buildings, rooms, _ = facility_target(db, text, "", "facility")
+    places = [
+        place for place in facility_places(db)
+        if place["kind"] == "facility" and normalize(place["name"]) == normalize(term)
+        and (place["building_id"] in buildings if buildings else place["building_no"] == "48")
+        and (not rooms or normalize(place["room"] or "") in rooms)
+    ]
+    match_type = "exact" if places else "empty"
+    message = "" if places else f"{term}에 해당하는 등록된 호실을 찾지 못했습니다."
+    answer = search_answer(places, match_type, message)
+    if places:
+        answer["show_pins"] = True
+    return {"query": asdict(replace(query, kind="facility", terms=term)), "places": places,
+            "analysis": {**analysis, "source": "campus-room"}, "match_type": match_type,
+            "relaxed_conditions": [], "message": message, "answer": answer}
 
 
 def requested_buildings(db, text):
@@ -547,7 +719,8 @@ def amenity_facility_keyword(raw):
     if re.search(r"말고|제외|만드는|수리|원리", raw):
         return ""
     for pattern, keyword in (
-            (r"^(?:atm|현금인출기)$|(?:atm|현금인출기).*(?:어디|위치|있어)|현금(?:을)?(?:뽑|인출)", "ATM"),
+            (r"^(?:atm|현금인출기)$|(?:atm|현금인출기).*(?:어디|위치|있어)|현금(?:을)?(?:뽑|인출)"
+             r"|카드로(?:지폐|현금).*(?:필요|뽑|받|어디|곳)", "ATM"),
             (r"^(?:제세동기|aed)$|(?:심장충격기|제세동기|aed).*(?:어디|위치|있어|찾|가까)", "제세동기"),
             (r"(?:프린트|인쇄|출력).*(?:할곳|하는곳|하고싶|할수있|가능|어디)|(?:어디(?:서|에)?).*(?:프린트|인쇄|출력)", "인쇄"),
             (r"(?:음료|물)(?:를|을)?뽑을곳|(?:음료|물)(?:를|을)?뽑을수있|자판기.*(?:어디|위치|있어)", "자판기"),
@@ -808,6 +981,10 @@ def search(db, request):
         raise ValueError("식사 조건은 식당 검색에서 사용할 수 있습니다.")
     if not isinstance(category, str) or len(category) > 100 or (category and kind != "restaurant"):
         raise ValueError("식당 종류를 확인해 주세요.")
+    previous_ids = request.get("previous_recommendation_ids", [])
+    if (not isinstance(previous_ids, list) or len(previous_ids) > 2
+            or any(type(identifier) is not int or identifier <= 0 for identifier in previous_ids)):
+        raise ValueError("이전 식당 추천을 확인해 주세요.")
 
     analysis = {"source": "rules", "fallback_reason": None}
     intent = None
@@ -827,6 +1004,7 @@ def search(db, request):
         except (ValueError, TypeError, KeyError, RecursionError, OSError):
             analysis["fallback_reason"] = "provider_unavailable"
 
+    can_review = use_ai and analysis["fallback_reason"] != "private_input"
     proposed = intent.get("route") if intent and intent["scope"] == "route" else None
     if (kind == "facility" or use_ai) and analysis["fallback_reason"] != "private_input":
         if advisory := campus_advisory_result(db, query, analysis, normalize):
@@ -837,7 +1015,9 @@ def search(db, request):
             return indoor_guide
         if named_route := named_walking_result(db, text, proposed):
             named_route["analysis"]["fallback_reason"] = analysis["fallback_reason"]
-            return named_route
+            return review_compound_result(named_route, can_review)
+        if study_room := named_study_room_result(db, query, analysis):
+            return study_room
 
     if kind == "facility" or use_ai:
         term, requested = requested_buildings(db, text)
@@ -854,14 +1034,15 @@ def search(db, request):
                     "analysis": analysis, "relaxed_conditions": [], "message": "", "answer": answer}
     raw = normalize(text)
     casual_meal = bool(CASUAL_MEAL.fullmatch(raw))
-    if use_ai and analysis["fallback_reason"] != "private_input" and not casual_meal:
+    food_profile = requested_profile(raw) if kind == "restaurant" or use_ai else None
+    if use_ai and analysis["fallback_reason"] != "private_input" and not (casual_meal or food_profile):
         catalog_intent = intent if intent and intent["scope"] == "restaurant" and intent.get("catalog") else None
         catalog = restaurant_catalog_result(db, request, text, kind, category, catalog_intent)
         if catalog is None and catalog_intent:
             catalog = restaurant_catalog_result(db, request, text, kind, category)
         if catalog is not None:
             catalog["analysis"]["fallback_reason"] = analysis["fallback_reason"]
-            return catalog
+            return review_compound_result(catalog, can_review)
     plan = None
     if not text:
         return {"query": asdict(query), "match_type": "empty", "places": [], "analysis": analysis,
@@ -869,9 +1050,12 @@ def search(db, request):
                 "answer": {"text": "장소 이름이나 필요한 일을 입력해 주세요.", "references": []}}
     direct_guide = guide_key(raw)
     amenity_keyword = amenity_facility_keyword(raw) if kind == "facility" or use_ai else ""
-    if casual_meal:
+    if casual_meal or food_profile:
         intent = None
-    scope = ("restaurant" if casual_meal else "guide" if direct_guide in AMENITY_GUIDE_KEYS or direct_guide == "disability-support"
+    if direct_guide in STUDY_GUIDE_KEYS and not can_use_study_guide(db, text):
+        direct_guide = ""
+    campus_guide = direct_guide in AMENITY_GUIDE_KEYS or direct_guide in LIBRARY_GUIDE_KEYS or direct_guide in STUDY_GUIDE_KEYS
+    scope = ("restaurant" if casual_meal or food_profile else "guide" if campus_guide or direct_guide == "disability-support"
              else "facility" if amenity_keyword
              else intent["scope"] if intent else kind)
     if scope == "route":
@@ -880,7 +1064,7 @@ def search(db, request):
                 "answer": {"text": "등록된 출발·도착 건물을 모두 확인하지 못했습니다. 건물 이름이나 동 번호로 다시 검색해 주세요.",
                            "references": []}}
     target = "meal" if casual_meal else intent["target"] if intent else "general"
-    meal_style = meal_preference(raw, target)
+    meal_style = "" if food_profile else meal_preference(raw, target)
     meal_before_class = bool(use_ai and re.search(r"밥먹고|식사하고", raw)
                              and re.search(r"(?:수업|강의).*(?:들어가|가야|가려)", raw))
     other_intent = (scope == "out_of_scope" or scope == "guide" and direct_guide
@@ -908,7 +1092,7 @@ def search(db, request):
                 target, meal_style, explicit_dish = "restaurant", "", ""
     dish_request = not store_term and not direct_address and (
         not LOCATION_WORDS.search(text) or re.search(r"먹을|먹고|먹으러|파는", text))
-    if scope == "restaurant" and (target != "restaurant" or dish_request or
+    if scope == "restaurant" and not food_profile and (target != "restaurant" or dish_request or
                                   re.search(r"메뉴|세트|단품|파는지", text) and (store_term or "주소" not in text)):
         explicit_dish = requested_menu(db, text, keyword, target)
         if explicit_dish:
@@ -926,15 +1110,11 @@ def search(db, request):
     key = direct_guide if scope not in {"out_of_scope", "restaurant", "tour"} else ""
     if not key and scope == "guide" and intent:
         key = guide_key(normalize(intent["keyword"]))
+    if key in STUDY_GUIDE_KEYS and not can_use_study_guide(db, text):
+        key = ""
     guide = get_guide(db, key) if key else None
     if guide:
-        places = [place for kind, identifier in guide["places"] if (place := get_place(db, kind, identifier))]
-        return {"query": asdict(SearchQuery("facility", text.strip(), "", None)), "match_type": "exact",
-                "places": places, "analysis": {**analysis, "guide": guide["key"],
-                                               **({"amenity": True} if key in AMENITY_GUIDE_KEYS else {})},
-                "relaxed_conditions": [], "message": "",
-                "answer": {"text": guide["text"], "sources": guide["sources"],
-                           "references": [{"kind": place["kind"], "id": place["id"]} for place in places]}}
+        return campus_guide_result(db, text, analysis, guide, campus_guide)
     restaurant_area = restaurant_scope(raw) if scope == "restaurant" else "all"
     if scope == "out_of_scope":
         message = OUTSIDE_ANSWER
@@ -1006,7 +1186,10 @@ def search(db, request):
                 plan = replace(plan, dining_minutes=0)
             suggest = normalize(text) in SUGGESTION_QUERIES or (
                 intent is not None and not normalize(intent["keyword"]) and scope == "restaurant")
-            if meal_style:
+            if food_profile:
+                query = replace(query, terms="")
+                analysis["food_profile"] = food_profile.key
+            elif meal_style:
                 query = replace(query, terms="")
                 analysis["meal_preference"] = meal_style
             elif explicit_dish:
@@ -1021,10 +1204,25 @@ def search(db, request):
                 query = replace(query, terms=facility)
             elif intent and normalize(intent["keyword"]):
                 query = replace(query, terms=normalize(intent["keyword"]))
-            if query.terms or query.max_price is not None or plan or suggest or meal_style:
+            if query.terms or query.max_price is not None or plan or suggest or meal_style or food_profile:
                 places, match_type = rank_places(db, query, plan, meal_form, category, suggest,
                                                 target=target, meal_style=meal_style, store_term=store_term,
-                                                restaurant_area=restaurant_area)
+                                                restaurant_area=restaurant_area, food_profile=food_profile)
+                if (query.terms and (match_type != "exact" or len(places) < 2)
+                        and not (explicit_dish or store_term or facility or target == "room" or ROOM_CODE.search(text))):
+                    for term in registered_search_terms(db, query):
+                        retry_query = replace(query, terms=term)
+                        recovered, quality = rank_places(db, retry_query, plan, meal_form, category, False,
+                                                         target=target, restaurant_area=restaurant_area)
+                        if quality == "exact" and (match_type != "exact" or len(recovered) > len(places)):
+                            if match_type == "exact":
+                                known = {(p["kind"], p["id"]) for p in places}
+                                places += [p for p in recovered if (p["kind"], p["id"]) not in known]
+                            else:
+                                places = recovered
+                            query, match_type = retry_query, quality
+                            analysis["search_expansion"] = term
+                            break
                 if meal_before_class and plan and plan.limit_minutes is not None:
                     now = datetime.now(KST)
                     open_places = []
@@ -1052,26 +1250,41 @@ def search(db, request):
         if plan:
             analysis["meal"] = {"limit_minutes": plan.limit_minutes, "legs": plan.legs,
                                 "dining_minutes": plan.dining_minutes}
+    building_alias_only = analysis.get("search_expansion") and places and all(p["kind"] == "building" for p in places)
+    if can_review and scope in {"facility", "guide"} and (match_type != "exact" or building_alias_only):
+        if result := registered_purpose_result(db, text, analysis):
+            return result
     school_meals = []
-    outside_default = scope == "restaurant" and (use_ai or casual_meal) and restaurant_area == "all" and not store_term
+    outside_default = scope == "restaurant" and (use_ai or casual_meal or food_profile) and restaurant_area == "all" and not store_term
     if outside_default:
         school_meals = [place for place in places if place["is_on_campus"] and place.get("matching_menu")][:2] if meal_style else []
         places = [place for place in places if not place["is_on_campus"]]
         if not places and match_type != "empty":
             match_type = "empty"
             message = "조건에 맞는 교외 식당을 등록 자료에서 확인하지 못했습니다."
+    can_retry = False
     if casual_meal and scope == "restaurant":
-        places = places[:2]
+        can_retry = len(places) > 2
+        new = [place for place in places if place["id"] not in previous_ids]
+        previous = [place for place in places if place["id"] in previous_ids]
+        draw = sample(new, min(2, len(new)))
+        places = draw + sample(previous, min(2, len(places)) - len(draw))
     want_address = scope == "restaurant" and query.max_price is None and bool(
         store_term and ("주소" in text or LOCATION_WORDS.search(text)) or
         LOCATION_WORDS.search(text) and not nearby_dish(text, query.terms, target))
     answer = search_answer(places, match_type, message,
                            show_address="with_menu" if want_address and store_term and explicit_dish else want_address)
+    if food_profile:
+        if places:
+            answer["text"] = f"등록 메뉴와 가격을 확인한 {food_profile.label} 추천입니다. " + answer["text"]
+        if food_profile.key == "light":
+            answer["text"] += "\n메뉴명으로 샐러드·포케를 골랐습니다. 열량이나 영양성분은 등록 자료에서 확인할 수 없습니다."
     if amenity_keyword and scope == "facility" and places:
         answer["show_pins"] = True
     if casual_meal and places:
         area = "교외 식당" if outside_default or restaurant_area == "outside" else "학교 식당"
         answer["text"] = f"{area}에서 등록 가격을 확인한 한 끼 메뉴입니다. " + answer["text"]
+        answer["recommendation"] = {"can_retry": can_retry}
     if school_meals:
         answer["secondary_school_meals"] = [
             {"kind": place["kind"], "id": place["id"], "menu": place["matching_menu"][0]}
@@ -1101,6 +1314,7 @@ def search(db, request):
                     for p in vending) + "."
     if scope == "tour":
         answer["text"] = message
-    return {"query": asdict(query), "match_type": match_type, "places": places, "analysis": analysis,
-            "relaxed_conditions": ["검색어 철자"] if match_type == "similar" else [],
-            "message": message, "answer": answer}
+    result = {"query": asdict(query), "match_type": match_type, "places": places, "analysis": analysis,
+              "relaxed_conditions": ["검색어 철자"] if match_type == "similar" else [],
+              "message": message, "answer": answer}
+    return review_compound_result(result, can_review and not casual_meal)

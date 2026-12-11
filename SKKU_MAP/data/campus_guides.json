@@ -30,10 +30,10 @@
     "key": "group-study-room",
     "title": "그룹 스터디룸과 팀플 장소",
     "checked_on": "2026-12-11",
-    "answer": "삼성학술정보관 2층의 스터디룸 2-2(480201호) 등 그룹 스터디룸을 찾을 수 있습니다. 삼성학술정보관 홈페이지의 공간예약에서 방별 인원과 예약 가능한 시간을 확인하세요.",
+    "answer": "삼성학술정보관 2층 시네마룸 옆 솦:공방 의·예·지와 2~4층의 그룹 스터디룸을 찾을 수 있습니다. 홈페이지 시설안내 및 예약이나 앱의 공간예약에서 신청하고, 안내에 따라 2층 미디어자료실에서 출입카드를 받으세요. 각 방의 인원과 시간은 예약 화면에서 확인하세요.",
     "rooms": ["480201"],
     "buildings": [],
-    "sources": [["삼성학술정보관 공간예약", "https://lib.skku.edu/suwon"]]
+    "sources": [["삼성학술정보관 공간예약", "https://lib.skku.edu/suwon"], ["성균웹진 그룹 스터디룸 이용 안내", "https://www.skku.edu/skkuzine/section/coverStory.do?articleNo=117619&mode=list&pager.offset=0&pagerLimit=10"]]
   },
   {
     "key": "laptop-study",
@@ -43,6 +43,114 @@
     "rooms": [],
     "buildings": ["48"],
     "sources": [["삼성학술정보관 시설과 좌석 안내", "https://lib.skku.edu/suwon"]]
+  },
+  {
+    "key": "library-floors",
+    "title": "삼성학술정보관 층별 시설",
+    "checked_on": "2026-12-11",
+    "answer": "삼성학술정보관(디도) 48동의 지하 1층과 4층에는 열람실이 있습니다. 1층은 컴넷과 북라운지, 2층은 시네마룸·그룹 스터디룸·멀티미디어 공간·Lab Space·셀프 스튜디오, 3층은 일반자료실과 도서 대출·반납 안내가 있는 층입니다. 3·4층에도 스터디룸이 있습니다.",
+    "rooms": [],
+    "buildings": ["48"],
+    "sources": [["성균웹진 삼성학술정보관 이용 안내", "https://www.skku.edu/skkuzine/section/coverStory.do?articleNo=117619&mode=list&pager.offset=0&pagerLimit=10"], ["삼성학술정보관 최신 공지와 예약", "https://lib.skku.edu/suwon"]]
+  },
+  {
+    "key": "library-entry",
+    "title": "삼성학술정보관 출입",
+    "checked_on": "2026-12-11",
+    "answer": "정문과 후문으로 들어온 뒤 출입 게이트에서 학생증을 태그하거나 모바일 학생증 QR을 인식합니다. 이용 자격과 게이트 운영 변경은 삼성학술정보관 공지에서 확인하세요.",
+    "rooms": [],
+    "buildings": ["48"],
+    "sources": [["성균웹진 삼성학술정보관 이용 안내", "https://www.skku.edu/skkuzine/section/coverStory.do?articleNo=117619&mode=list&pager.offset=0&pagerLimit=10"], ["삼성학술정보관 최신 공지와 예약", "https://lib.skku.edu/suwon"]]
+  },
+  {
+    "key": "library-computing",
+    "title": "1층 컴넷",
+    "checked_on": "2026-12-11",
+    "answer": "삼성학술정보관 1층 컴넷(480102호)은 정문 쪽에서 왼편에 있습니다. 학술정보관 앱의 좌석배정에서 자리를 잡아 비치 PC나 노트북 열람석을 이용할 수 있습니다.",
+    "rooms": ["480102"],
+    "buildings": [],
+    "sources": [["성균웹진 삼성학술정보관 이용 안내", "https://www.skku.edu/skkuzine/section/coverStory.do?articleNo=117619&mode=list&pager.offset=0&pagerLimit=10"], ["삼성학술정보관 최신 공지와 예약", "https://lib.skku.edu/suwon"]]
+  },
+  {
+    "key": "library-public-pc",
+    "title": "삼성학술정보관 비치 PC",
+    "checked_on": "2026-12-11",
+    "answer": "삼성학술정보관에서 비치 PC를 이용할 수 있는 곳은 1층 컴넷(480102호)과 2층 멀티미디어 공간(480203호)입니다. 컴넷은 정문 기준 왼편, 멀티미디어 공간은 2층 엘리베이터 기준 왼편에 있습니다. SKKU 학술정보관 앱의 좌석배정에서 이용할 자리를 확인하세요.",
+    "rooms": ["480102", "480203"],
+    "buildings": [],
+    "sources": [["성균웹진 삼성학술정보관 컴넷과 멀티미디어 안내", "https://www.skku.edu/skkuzine/section/coverStory.do?articleNo=117619&mode=list&pager.offset=0&pagerLimit=10"], ["삼성학술정보관 공간과 좌석 안내", "https://lib.skku.edu/suwon"]]
+  },
+  {
+    "key": "online-study",
+    "title": "온라인 수업 공간 안내",
+    "checked_on": "2026-12-11",
+    "answer": "개인 노트북과 이어폰으로 듣기만 한다면 삼성학술정보관 지하 1층 노트북존(48B103호)을 확인하세요. 이곳은 개인 노트북 이용이 확인된 좌석이며, SKKU 학술정보관 앱의 좌석배정에서 자리를 확인할 수 있습니다. 발언이나 카메라 사용이 필요하다면 화상 수업에 쓸 수 있는 장소가 확인되지 않았습니다. 삼성학술정보관 공간예약 안내에서 발언 허용, 1인 이용과 장비를 확인하세요.",
+    "rooms": ["48B103"],
+    "buildings": [],
+    "sources": [["성균웹진 삼성학술정보관 열람실 안내", "https://www.skku.edu/skkuzine/section/coverStory.do?articleNo=117619&mode=list&pager.offset=0&pagerLimit=10"], ["삼성학술정보관 공간과 좌석 안내", "https://lib.skku.edu/suwon"]]
+  },
+  {
+    "key": "online-listen",
+    "title": "이어폰으로 온라인 강의 듣기",
+    "checked_on": "2026-12-11",
+    "answer": "개인 노트북과 이어폰으로 발언 없이 듣기만 한다면 삼성학술정보관 지하 1층 노트북존(48B103호)을 확인하세요. 이곳은 개인 노트북 이용이 확인된 좌석이며, SKKU 학술정보관 앱의 좌석배정에서 이용할 자리를 확인할 수 있습니다.",
+    "rooms": ["48B103"],
+    "buildings": [],
+    "sources": [["성균웹진 삼성학술정보관 열람실 안내", "https://www.skku.edu/skkuzine/section/coverStory.do?articleNo=117619&mode=list&pager.offset=0&pagerLimit=10"], ["삼성학술정보관 공간과 좌석 안내", "https://lib.skku.edu/suwon"]]
+  },
+  {
+    "key": "online-speak",
+    "title": "발언이나 카메라가 필요한 온라인 수업",
+    "checked_on": "2026-12-11",
+    "answer": "발언이나 카메라 사용이 필요한 화상 수업에 이용할 수 있다고 확인된 장소는 없습니다. 삼성학술정보관 공간예약 안내에서 발언 허용 여부, 1인 예약 가능 여부, 마이크·웹캠 이용 조건을 확인하세요.",
+    "rooms": [],
+    "buildings": [],
+    "sources": [["삼성학술정보관 공간예약 안내", "https://lib.skku.edu/suwon"]]
+  },
+  {
+    "key": "library-book-lounge",
+    "title": "1층 북라운지",
+    "checked_on": "2026-12-11",
+    "answer": "북라운지(480104호)는 삼성학술정보관 1층에서 컴넷 맞은편에 있습니다. 성균웹진 안내에 따르면 북라운지에서 빌린 책은 북라운지에 반납합니다. 현재 대출 기간과 이용 조건은 학술정보관 안내를 확인하세요.",
+    "rooms": ["480104"],
+    "buildings": [],
+    "sources": [["성균웹진 삼성학술정보관 이용 안내", "https://www.skku.edu/skkuzine/section/coverStory.do?articleNo=117619&mode=list&pager.offset=0&pagerLimit=10"], ["삼성학술정보관 최신 공지와 예약", "https://lib.skku.edu/suwon"]]
+  },
+  {
+    "key": "library-seating",
+    "title": "지하 1층·4층 열람실",
+    "checked_on": "2026-12-11",
+    "answer": "지하 1층과 4층에 열람실이 있습니다. 학술정보관 앱의 좌석배정이나 현장 키오스크에서 이용 가능한 좌석을 확인하고 배정받으세요. 열람실별 최신 개실 시간과 이용 가능한 좌석은 학술정보관 공지를 확인하세요.",
+    "rooms": ["48B101","48B102","480402","480406"],
+    "buildings": [],
+    "sources": [["성균웹진 삼성학술정보관 이용 안내", "https://www.skku.edu/skkuzine/section/coverStory.do?articleNo=117619&mode=list&pager.offset=0&pagerLimit=10"], ["삼성학술정보관 최신 공지와 예약", "https://lib.skku.edu/suwon"]]
+  },
+  {
+    "key": "library-cinema",
+    "title": "2층 시네마룸",
+    "checked_on": "2026-12-11",
+    "answer": "시네마룸(480211호)은 삼성학술정보관 2층에 있습니다. 정기 영화 상영 일정은 학술정보관 공지에서 확인하고, 대관은 2층 미디어자료실에 문의하세요.",
+    "rooms": ["480211"],
+    "buildings": [],
+    "sources": [["성균웹진 삼성학술정보관 이용 안내", "https://www.skku.edu/skkuzine/section/coverStory.do?articleNo=117619&mode=list&pager.offset=0&pagerLimit=10"], ["삼성학술정보관 최신 공지와 예약", "https://lib.skku.edu/suwon"]]
+  },
+  {
+    "key": "library-creation",
+    "title": "2층 멀티미디어·창작 공간",
+    "checked_on": "2026-12-11",
+    "answer": "삼성학술정보관 2층에는 멀티미디어 공간, 협업 공간인 Lab Space, 촬영·편집에 쓰는 셀프 스튜디오가 있습니다. 멀티미디어 좌석은 앱에서 배정받고, Lab Space와 셀프 스튜디오는 홈페이지 시설안내 및 예약이나 앱의 공간예약에서 이용 조건을 확인하세요.",
+    "rooms": ["480203","480205","480204"],
+    "buildings": [],
+    "sources": [["성균웹진 삼성학술정보관 이용 안내", "https://www.skku.edu/skkuzine/section/coverStory.do?articleNo=117619&mode=list&pager.offset=0&pagerLimit=10"], ["삼성학술정보관 최신 공지와 예약", "https://lib.skku.edu/suwon"]]
+  },
+  {
+    "key": "library-borrowing",
+    "title": "3층 도서 대출·반납",
+    "checked_on": "2026-12-11",
+    "answer": "학술정보관 홈페이지나 앱에서 소장 위치와 대출 가능 여부를 확인한 뒤, 삼성학술정보관 3층 자동 대출·반납기를 이용하세요. 과제도서는 같은 층 Service+ Center에 문의하고, 북라운지에서 빌린 책은 북라운지에 반납하세요.",
+    "rooms": ["480306"],
+    "buildings": ["48"],
+    "sources": [["성균웹진 삼성학술정보관 이용 안내", "https://www.skku.edu/skkuzine/section/coverStory.do?articleNo=117619&mode=list&pager.offset=0&pagerLimit=10"], ["삼성학술정보관 최신 공지와 예약", "https://lib.skku.edu/suwon"]]
   },
   {
     "key": "student-id",
