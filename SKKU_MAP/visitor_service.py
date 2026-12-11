@@ -14,10 +14,10 @@ from campus_advisory import campus_advisory_result
 from data.campus_guides import (AMENITY_GUIDE_KEYS, LIBRARY_GUIDE_KEYS, LIBRARY_TOUR_KEYS,
                                 OTHER_CAMPUS, STUDY_GUIDE_KEYS, get_guide, guide_key, purpose_guide_choices)
 from data.engineering_walk import ENGINEERING_REAR_ENTRANCES
-from data.floor_links import INDUSTRY_SECOND_FLOOR_ENTRANCE
-from data.floor_links import segment_endpoints
+from data.floor_links import INDUSTRY_SECOND_FLOOR_ENTRANCE, segment_endpoints
 from data.indoor_connections import (ACCESSIBLE_RESTROOM_BUILDINGS, ACCESSIBLE_RESTROOM_SOURCE, BRIDGE_SOURCES,
-                                    ENGINEERING_ENTRANCE_SOURCE, LIBRARY_ENTRANCE_GUIDE, LIBRARY_ENTRANCE_SOURCES,
+                                    ENGINEERING_ENTRANCE_SOURCE, ENGINEERING_FIRST, ENGINEERING_SECOND,
+                                    LIBRARY_ENTRANCE_GUIDE, LIBRARY_ENTRANCE_SOURCES,
                                     SCIENCE_BUILDINGS, engineering_bridge, passage_guide)
 from data.restaurant_distance import distance
 from data.tour_stops import TOUR
@@ -937,7 +937,10 @@ def indoor_guide_result(db, query, analysis, proposed):
     else:
         indoor_request = re.search(r"실내|통로|이어|연결|구름다리|우천|비오는|비안맞", raw)
         explicit_wings = set(re.findall(r"(?<!\d)(\d{2})동", raw))
-        if not indoor_request and not ("23" in explicit_wings and explicit_wings & {"25", "26", "27"}):
+        same_engineering = (len(explicit_wings) == 2 and
+                            (explicit_wings <= ENGINEERING_FIRST or explicit_wings <= ENGINEERING_SECOND) and
+                            re.search(r"에서|↔|사이", raw) and not re.search(r"실외|야외|밖으로|지상도로", raw))
+        if not indoor_request and not same_engineering and not ("23" in explicit_wings and explicit_wings & {"25", "26", "27"}):
             return None
         endpoints = []
         model_origin = normalize(proposed["origin"]) if proposed else ""
@@ -959,7 +962,7 @@ def indoor_guide_result(db, query, analysis, proposed):
             toward_second = re.search(r"(?:제)?1공(?:학관)?에서.*(?:제)?2공(?:학관)?", raw)
             ordered = ["23", "25"] if toward_second else ["25", "23"]
         bridge_request = len(ordered) == 2 and "23" in ordered and bool(set(ordered) & {"25", "26", "27"})
-        if not indoor_request and not bridge_request:
+        if not indoor_request and not bridge_request and not same_engineering:
             return None
         if not indoor_request and "에서" in raw and set(ordered) == {"23", "25"}:
             return None

@@ -46,13 +46,12 @@ def engineering_bridge(origin_wings, destination_wings):
 def passage_guide(origin, destination):
     """Return the ordered wings, floor sequence, and its supporting evidence."""
     pair = {origin, destination}
-    for wings, floors in ((('21', '22', '23'), "2~5층"), (('25', '26', '27'), "2~5층")):
+    for wings, floor in ((('21', '22', '23'), 3), (('25', '26', '27'), 2)):
         if pair <= set(wings) and len(pair) == 2:
             direction = wings if wings.index(origin) < wings.index(destination) else wings[::-1]
             sequence = direction[direction.index(origin):direction.index(destination) + 1]
-            steps = " → ".join(f"{wing}동 2층" for wing in sequence)
-            return sequence, (f"{steps}. 피난도에서 {floors} 같은 층의 연결 복도를 확인했습니다. "
-                              "현장 출입 상태는 확인이 필요합니다."), ()
+            steps = " → ".join(f"{wing}동 {floor}층" for wing in sequence)
+            return sequence, (f"{steps}. 같은 층의 연결 복도로 이동합니다. 개방 상태는 현장 안내를 확인하세요."), ()
 
     across_bridge = ('23', '25', '26', '27')
     if len(pair) == 2 and '23' in pair and pair <= set(across_bridge):
@@ -61,9 +60,8 @@ def passage_guide(origin, destination):
         if origin != '23':
             sequence = sequence[::-1]
         steps = " → ".join(f"{wing}동 {3 if wing == '23' else 2}층" for wing in sequence)
-        return sequence, (f"{steps}. 23동↔25동을 잇는 구름다리를 지도에 표시합니다. "
-                          "양끝의 정확한 출입 위치는 현장 표지에서 확인하세요. "
-                          "제2공학관 2층 복도 연결은 피난도에서 확인했습니다."), BRIDGE_SOURCES
+        return sequence, (f"{steps}. 23동↔25동 구름다리와 이어지는 복도로 이동합니다. "
+                          "출입 위치는 현장 표지에서 확인하세요."), BRIDGE_SOURCES
 
     if len(pair) != 2 or not pair <= SCIENCE_BUILDINGS:
         return None

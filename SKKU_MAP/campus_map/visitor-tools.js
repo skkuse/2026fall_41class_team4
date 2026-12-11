@@ -720,6 +720,10 @@ window.VisitorTools = (() => {
     $("route-breakdown").textContent = breakdown.join(" · ");
     $("route-overview").hidden = false;
     setFloorRoute(result.floor_geometry || []);
+    if (!state.selected?.room && result.access_point?.floor) {
+      const floor = [...$("detail-floor-levels").children].find(button => button.dataset.floor === result.access_point.floor);
+      if (floor?.getAttribute("aria-pressed") === "false") floor.click();
+    }
     $("open-route-floor").hidden = !floorRoute.length || $("detail-floor").hidden;
     const steps = (result.guidance || result.indoor_steps).map(step => {
       let description;

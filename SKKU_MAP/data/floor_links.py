@@ -33,6 +33,7 @@ def install(conn):
     install_outdoor_entrances(conn, data.get("outdoor_entrances", []), building_ids)
     networks = []
     drawings = []
+    retired_drawings = set()
     for network in data["networks"]:
         points = {node: (building_ids[wing], floor, label, lat, lon)
                   for node, wing, floor, label, lat, lon in network["points"]}
@@ -78,13 +79,15 @@ def install(conn):
                     OR (start_node=? AND end_node=?)""", (node, outside, outside, node)).fetchone():
                 conn.execute("INSERT INTO edges (start_node,end_node,distance,route_type) VALUES (?,?,?,'일반길')",
                              (outside, node, length))
-        if network.get("endpoints"):
+        groups = network.get("endpoint_groups", [network["endpoints"]] if network.get("endpoints") else [])
+        for group in groups:
             networks.append({points[node][0]: {"node_id": node, "floor": points[node][1], "name": points[node][2]}
-                             for node in network["endpoints"]})
+                             for node in group})
         drawings.extend(network.get("drawings", []))
+        retired_drawings.update(map(frozenset, network.get("retired_drawings", [])))
     conn.execute("INSERT OR REPLACE INTO dataset VALUES (?,?)", (DATASET_KEY, json.dumps(networks, ensure_ascii=False)))
     registered = conn.execute("SELECT value FROM dataset WHERE key=?", (FLOOR_GEOMETRY,)).fetchone()
-    pairs = {frozenset(drawing["nodes"]) for drawing in drawings}
+    pairs = retired_drawings | {frozenset(drawing["nodes"]) for drawing in drawings}
     geometry = [entry for entry in (json.loads(registered[0]) if registered else [])
                 if frozenset(entry["nodes"]) not in pairs]
     conn.execute("INSERT OR REPLACE INTO dataset VALUES (?,?)", (FLOOR_GEOMETRY, json.dumps(geometry + drawings)))
