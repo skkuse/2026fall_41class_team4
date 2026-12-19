@@ -19,6 +19,9 @@ def partner_question(text):
 def matching_partners(places, text, category):
     raw = compact(text)
 
+    if re.search("츄플러스|르[븨비]밀크", raw):
+        return []
+
     def names(p):
         return {compact(p["name"]), compact(p["partner"]["label"]),
                 compact(p["name"].split()[0]) if len(p["name"].split()[0]) >= 3 else ""}
@@ -67,7 +70,9 @@ def detail_request(db, text):
     """Resolve a single named partner before treating its name as a dish."""
     question = compact(text)
     match = re.fullmatch(
-        r"(.+?)(?:에서|의|은|는)?(영업시간|운영시간|몇시까지|몇시에열|몇시에닫|메뉴(?:판|와가격|가격)?|가격표?)"
+        r"(.+?)(?:에서|의|은|는)?((?:점심|런치|월요일)(?:에도|에|도|은)?"
+        r"(?:영업|운영|문열|열|하|먹을수있|가능)?(?:시간|여부|하나요|하니|하나|하|니|나|지|어|해|해요)?"
+        r"|영업시간|운영시간|몇시까지|몇시에열|몇시에닫|메뉴(?:판사진|판|와가격|가격)?|가격표?)"
         r"(?:이|은|는|을|를)?(?:알려줘|알려주세요|보여줘|뭐야|어떻게돼|해|어요|어|요)?", question)
     if not match:
         return None

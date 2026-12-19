@@ -20,6 +20,8 @@ def install_details(db, rid, ref, store):
                longitude=excluded.longitude, match_method=excluded.match_method,
                source_url=excluded.source_url, observed_at=excluded.observed_at""",
                (rid, *store["point"], method, store["geo_url"], CHECKED))
+    if store.get("map_url"):
+        db.execute("UPDATE restaurant_map_links SET naver_url=? WHERE restaurant_id=?", (store["map_url"], rid))
     notes = "공개 메뉴 및 가격 일부. 제휴 할인 적용 전. " + store.get("extra_url", "")
     db.execute("""UPDATE restaurant_sources SET source_url=?, source_type='공개 업체 정보',
                collected_at=?, notes=? WHERE restaurant_id=?""", (store["details_url"], CHECKED, notes, rid))
@@ -39,6 +41,11 @@ def install(db):
         restaurant_id INTEGER PRIMARY KEY REFERENCES restaurants(id) ON DELETE CASCADE,
         label TEXT NOT NULL UNIQUE, benefit TEXT NOT NULL, conditions TEXT NOT NULL,
         warning TEXT NOT NULL, source TEXT NOT NULL, valid_until TEXT)""")
+    # Only retire the two imported off-campus branches. Foreign keys remove their own menus and links.
+    if not db.execute("PRAGMA foreign_keys").fetchone()[0]:
+        raise ValueError("Enable foreign keys before installing partner data")
+    db.executemany("DELETE FROM restaurants WHERE source_id=? AND name=?",
+                   [("R0425", "츄플러스"), ("R0426", "르븨밀크 수원행궁점")])
     for item in json.loads(raw):
         ref, name = item["source_id"], item["name"]
         row = db.execute("SELECT id,name FROM restaurants WHERE source_id=?", (ref,)).fetchone()

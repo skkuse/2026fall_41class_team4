@@ -1037,6 +1037,8 @@ def search(db, request):
             info = place.get("operating_hours") or "등록된 영업시간이 없습니다."
             if place.get("phone"):
                 info += "\n문의 " + place["phone"]
+            if "월요일" in text.replace(" ", ""):
+                info = "\n".join(line for line in info.splitlines() if line.startswith(("월:", "월(", "문의 "))) or info
             summary = place["name"] + " 영업시간\n" + info
         else:
             menus = place["menus"]
@@ -1045,10 +1047,14 @@ def search(db, request):
                 sale = sale_menu(menu, place)
                 price = (sale.get("price_label") or f"{sale['price']:,}원") if sale else "가격 확인 필요"
                 summary += f"\n{menu['name']} · {price}"
+        sources = []
+        if (topic == "menu" and (place.get("source_url") or "").endswith("/menu/list")
+                and (place.get("naver_url") or "").startswith("https://map.naver.com/p/entry/place/")):
+            sources.append({"title":"네이버 지도 메뉴판 사진", "url":place["naver_url"]+"?placePath=%2Fmenu%2Flist"})
         analysis.update(operation="partner_detail", interpreted_by=analysis["source"], source="catalog")
         return {"query": asdict(replace(query, kind="restaurant")), "analysis": analysis,
                 "match_type": "exact", "places": [place], "message": "", "relaxed_conditions": [],
-                "answer": {"text": summary, "sources": [], "references": [{"kind":"restaurant", "id":rid}]}}
+                "answer": {"text": summary, "sources": sources, "references": [{"kind":"restaurant", "id":rid}]}}
     if partner_question(text) or (intent and (intent.get("catalog") or {}).get("operation") == "partner"):
         places, answer = catalog_answer(restaurant_places(db), CatalogQuery("partner", "all", dish=text),
                                         datetime.now(KST), normalize, canonical_dish, None, category=category)
