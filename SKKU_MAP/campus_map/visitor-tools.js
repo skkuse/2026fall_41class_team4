@@ -447,7 +447,7 @@ window.VisitorTools = (() => {
       if (request !== controller) return;
       const recommendation = result.answer?.recommendation;
       previousRecommendationIds = recommendation ? result.answer.references.map(ref => ref.id) : [];
-      if (useAI && result.analysis.operation !== "partner" && result.analysis.fallback_reason !== "private_input" &&
+      if (useAI && !["partner", "partner_detail"].includes(result.analysis.operation) && result.analysis.fallback_reason !== "private_input" &&
           !result.analysis.amenity &&
           !["campus-indoor-guide", "campus-route", "campus-advisory", "campus-room"].includes(result.analysis.source)) {
         const guide = StudentSearch.lookup(q, byNumber);
@@ -483,7 +483,7 @@ window.VisitorTools = (() => {
       if (useAI && !followUp && !networkFallback && result.analysis.fallback_reason !== "private_input") {
         previousAIQuestion = q;
       }
-      const partnerSearch = result.analysis.operation === "partner";
+      const partnerSearch = ["partner", "partner_detail"].includes(result.analysis.operation);
       const answerMode = (useAI || partnerSearch) && ["restaurant", "facility"].includes(result.query.kind) ? result.query.kind : mode;
       if (answerMode !== mode) {
         state.mode = answerMode;

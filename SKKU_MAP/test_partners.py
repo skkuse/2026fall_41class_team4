@@ -34,3 +34,36 @@ class PartnerTests(unittest.TestCase):
                     self.assertEqual(result["query"]["kind"], "restaurant")
                     self.assertTrue(all(p.get("partner") for p in result["places"]))
         self.assertEqual(interpret.call_count, 8)
+
+    def test_new_store_menus_hours_and_names(self):
+        for rid, name, count in [(419,"사루야",9),(420,"파치",24),(421,"더 브로",1),
+                                 (422,"다또케이크",8),(423,"1972재개발구역",46),
+                                 (424,"포케올데이",60),(425,"츄플러스",24),(426,"르비밀크 행궁",35)]:
+            for suffix in (" 메뉴 가격", " 영업시간"):
+                with self.subTest(query=name+suffix):
+                    result = search(self.db, dict(q=name+suffix, kind="restaurant"))
+                    place, = result["places"]
+                    self.assertEqual(place["id"], rid)
+                    self.assertEqual(len(place["menus"]), count)
+                    self.assertTrue(all(m["price"] > 0 for m in place["menus"]))
+                    self.assertIn("partner", place)
+                    if suffix == " 영업시간":
+                        self.assertIn(place["operating_hours"], result["answer"]["text"])
+        self.assertIn("25,000원부터", search(self.db, dict(q="사루야 메뉴"))["answer"]["text"])
+
+    def test_store_hours_and_location(self):
+        from datetime import datetime
+        from restaurant_hours import active_hours, registered_hours
+        stores = {p["id"]:p for p in restaurant_places(self.db)}
+        hours = lambda rid: stores[rid]["operating_hours"]
+        self.assertAlmostEqual(stores[419]["latitude"],37.297778554)
+        self.assertAlmostEqual(stores[419]["longitude"],126.968995083)
+        self.assertTrue(active_hours(hours(419), datetime(2026,12,9,0,30)))
+        self.assertFalse(active_hours(hours(419), datetime(2026,12,9,19)))
+        self.assertFalse(active_hours(hours(420), datetime(2026,12,12,12)))
+        self.assertIsNone(registered_hours(hours(421),datetime(2026,12,11).date()))
+        self.assertIsNone(registered_hours(hours(422),datetime(2026,12,7).date()))
+        self.assertTrue(active_hours(hours(423), datetime(2026,12,11,2,30)))
+        self.assertFalse(active_hours(hours(424), datetime(2026,12,12,20,30)))
+        self.assertTrue(active_hours(hours(425), datetime(2026,12,12,10,30)))
+        self.assertFalse(active_hours(hours(426), datetime(2026,12,11,20,15)))

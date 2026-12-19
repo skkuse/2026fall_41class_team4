@@ -46,6 +46,8 @@ def sale_menu(menu, place, normalize=price_name, *, meal_only=False):
         return None
     if meal_only and (EXTRAS.search(name) or SIDES.search(name)):
         return None
+    if menu["name"].endswith(" (시작가)"):
+        return {**menu, "price_label": f"{menu['price']:,}원부터"}
     if minimum:
         floor = int(minimum[1].replace(",", ""))
         label = f"표시가 {menu['price']:,}원 · 최소 주문 {floor:,}원"

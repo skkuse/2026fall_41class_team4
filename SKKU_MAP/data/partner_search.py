@@ -62,3 +62,26 @@ def matching_partners(places, text, category):
 def offer_lines(place):
     offer = place["partner"]
     return " · ".join(filter(None, (offer["benefit"], offer["conditions"], offer["warning"])))
+
+def detail_request(db, text):
+    """Resolve a single named partner before treating its name as a dish."""
+    question = compact(text)
+    match = re.fullmatch(
+        r"(.+?)(?:에서|의|은|는)?(영업시간|운영시간|몇시까지|몇시에열|몇시에닫|메뉴(?:판|와가격|가격)?|가격표?)"
+        r"(?:이|은|는|을|를)?(?:알려줘|알려주세요|보여줘|뭐야|어떻게돼|해|어요|어|요)?", question)
+    if not match:
+        return None
+    target, topic = match.groups()
+    candidates = set()
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='restaurant_partners'").fetchone():
+        return None
+    for rid, name, label in db.execute("""SELECT r.id, r.name, p.label FROM restaurants r
+                                          JOIN restaurant_partners p ON p.restaurant_id=r.id"""):
+        aliases = {compact(name), compact(label)}
+        for alias in list(aliases):
+            aliases.add(re.sub(r"(?:수원행궁점|수원성대점|성대점|행궁|수원본점)$", "", alias))
+        if target in aliases:
+            candidates.add(rid)
+    if len(candidates) == 1:
+        return candidates.pop(), "menu" if re.search("메뉴|가격", topic) else "hours"
+    return None

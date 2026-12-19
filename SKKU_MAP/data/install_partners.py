@@ -10,6 +10,29 @@ SOURCE = Path(__file__).with_name("partners.json")
 CHECKED = "2026-12-11"
 
 
+def install_details(db, rid, ref, store):
+    db.execute("""UPDATE restaurants SET address=?, description=?, phone=coalesce(?,phone),
+               operating_hours=?, last_verified_at=? WHERE id=?""",
+               (store["address"], store["description"], store.get("phone"), store["hours"], CHECKED, rid))
+    method = store.get("method") or ("corroborated_road_address" if store["geo_url"] else "business_register_address")
+    db.execute("""INSERT INTO restaurant_locations VALUES (?,?,?,?,?,?)
+               ON CONFLICT(restaurant_id) DO UPDATE SET latitude=excluded.latitude,
+               longitude=excluded.longitude, match_method=excluded.match_method,
+               source_url=excluded.source_url, observed_at=excluded.observed_at""",
+               (rid, *store["point"], method, store["geo_url"], CHECKED))
+    notes = "공개 메뉴 및 가격 일부. 제휴 할인 적용 전. " + store.get("extra_url", "")
+    db.execute("""UPDATE restaurant_sources SET source_url=?, source_type='공개 업체 정보',
+               collected_at=?, notes=? WHERE restaurant_id=?""", (store["details_url"], CHECKED, notes, rid))
+    for title, price in store["menu"]:
+        if type(price) is not int or price <= 0:
+            raise ValueError((ref, title))
+        # Stable across menu reordering. Preserve unrelated menu rows and their source IDs.
+        key = "partner-" + ref + "-" + sha256(title.encode()).hexdigest()[:16]
+        db.execute("""INSERT INTO menu_items(restaurant_id,name,price,price_status,source_id,source_row)
+                   VALUES (?,?,?,'fixed',?,(SELECT coalesce(max(source_row),0)+1 FROM menu_items))
+                   ON CONFLICT(source_id) DO UPDATE SET price=excluded.price""", (rid, title, price, key))
+
+
 def install(db):
     raw = SOURCE.read_bytes()
     db.execute("""CREATE TABLE IF NOT EXISTS restaurant_partners(
@@ -32,14 +55,12 @@ def install(db):
                 (rid, store["url"], CHECKED))
             db.execute("INSERT INTO restaurant_map_links(restaurant_id,naver_url) VALUES (?,?)",
                        (rid, "https://map.naver.com/p/search/" + quote(name + " " + addr)))
-            if store["point"]:
-                db.execute("INSERT INTO restaurant_locations VALUES (?,?,?,?,?,?)",
-                           (rid, *store["point"], "corroborated_road_address" if store["geo_url"] else "business_register_address",
-                            store["geo_url"], CHECKED))
         elif row and row[1] == name:
             rid = row[0]
         else:
             raise ValueError((ref, name))
+        if "store" in item:
+            install_details(db, rid, ref, item["store"])
         db.execute("""INSERT INTO restaurant_partners VALUES (?,?,?,?,?,'제58대 총학생회 SPEAK 제휴 안내',NULL)
             ON CONFLICT(restaurant_id) DO UPDATE SET label=excluded.label, benefit=excluded.benefit,
             conditions=excluded.conditions, warning=excluded.warning, source=excluded.source""",

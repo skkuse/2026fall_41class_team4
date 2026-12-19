@@ -19,7 +19,7 @@ from data.indoor_connections import (ACCESSIBLE_RESTROOM_BUILDINGS, ACCESSIBLE_R
                                     ENGINEERING_ENTRANCE_SOURCE, ENGINEERING_FIRST, ENGINEERING_SECOND,
                                     LIBRARY_ENTRANCE_GUIDE, LIBRARY_ENTRANCE_SOURCES,
                                     SCIENCE_BUILDINGS, engineering_bridge, passage_guide)
-from data.partner_search import partner_question
+from data.partner_search import detail_request, partner_question
 from data.restaurant_distance import distance
 from data.tour_stops import TOUR
 from food_profiles import CAFE_DESSERT, EXTRA_MENU, requested_profile
@@ -1029,6 +1029,26 @@ def search(db, request):
         except (ValueError, TypeError, KeyError, RecursionError, OSError):
             analysis["fallback_reason"] = "provider_unavailable"
 
+    detail = detail_request(db, text)
+    if detail and not category and not partner_question(text):
+        rid, topic = detail
+        place = get_place(db, "restaurant", rid)
+        if topic == "hours":
+            info = place.get("operating_hours") or "등록된 영업시간이 없습니다."
+            if place.get("phone"):
+                info += "\n문의 " + place["phone"]
+            summary = place["name"] + " 영업시간\n" + info
+        else:
+            menus = place["menus"]
+            summary = f'{place["name"]} 등록 메뉴 {len(menus)}개입니다. 전체 가격은 매장 상세에서 확인하세요.'
+            for menu in menus[:5]:
+                sale = sale_menu(menu, place)
+                price = (sale.get("price_label") or f"{sale['price']:,}원") if sale else "가격 확인 필요"
+                summary += f"\n{menu['name']} · {price}"
+        analysis.update(operation="partner_detail", interpreted_by=analysis["source"], source="catalog")
+        return {"query": asdict(replace(query, kind="restaurant")), "analysis": analysis,
+                "match_type": "exact", "places": [place], "message": "", "relaxed_conditions": [],
+                "answer": {"text": summary, "sources": [], "references": [{"kind":"restaurant", "id":rid}]}}
     if partner_question(text) or (intent and (intent.get("catalog") or {}).get("operation") == "partner"):
         places, answer = catalog_answer(restaurant_places(db), CatalogQuery("partner", "all", dish=text),
                                         datetime.now(KST), normalize, canonical_dish, None, category=category)
