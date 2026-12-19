@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import sqlite3
 
+from data.partner_search import offers
 from data.building_introductions import building_introductions
 from campus_dining import cafeteria_choices
 from visitor_catalog import known_unconfirmed_price, sale_menu
@@ -52,6 +53,7 @@ def discovery_data(db, data_folder):
         if service[item["id"]]:
             item["keywords"] = service[item["id"]]
         facilities.append(item)
+    partners = offers(db)
     places = []
     for row in db.execute("""
         SELECT r.id,r.source_id,r.name,r.category,r.address,r.description,r.operating_hours,r.phone,
@@ -80,6 +82,8 @@ def discovery_data(db, data_folder):
                     shown.extend([comparable.get("price_label") if comparable else None,
                                   comparable["price"] if comparable else None])
                 item["menu"].append(shown)
+        if item["id"] in partners:
+            item["partner"] = partners[item["id"]]
         places.append(item)
     geometry, labels = map_geometry()
     route_buildings = [row[0] for row in db.execute("""

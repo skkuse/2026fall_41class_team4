@@ -1,0 +1,64 @@
+"""Student council offers, kept separate from registered menu prices."""
+import re
+
+
+def offers(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='restaurant_partners'").fetchone():
+        return {}
+    return {row["restaurant_id"]: dict(row) for row in db.execute("SELECT * FROM restaurant_partners")}
+
+
+def compact(text):
+    return re.sub(r"[^가-힣a-z0-9]", "", text.lower()).replace("성균관대", "성대")
+
+
+def partner_question(text):
+    return re.search(r"제휴|스꾸패스|skkupass|할인|혜택|총학(?:생회)?(?:업체|식당|카페)|음료(?:수)?.{0,5}(?:무료|서비스|제공)", compact(text))
+
+
+def matching_partners(places, text, category):
+    raw = compact(text)
+
+    def names(p):
+        return {compact(p["name"]), compact(p["partner"]["label"]),
+                compact(p["name"].split()[0]) if len(p["name"].split()[0]) >= 3 else ""}
+
+    def mentioned(name):
+        if name == "합":
+            return re.search(r"(?<![가-힣])합(?=\s|에서|은|도|의|제휴|할인|혜택|$)", text)
+        return name and name in raw
+
+    found = [p for p in places if p.get("partner") and (not category or p["category"] == category)]
+    named = [p for p in found if any(mentioned(n) for n in names(p))]
+    if not named and re.search(r"^[가-힣a-zA-Z0-9]+(?:에서|의)\s*(?:받을.*)?(?:제휴|혜택|할인)", text.strip()) and not re.search("총학|성대|학교|근처|주변|율전|행궁|팔달|카페|식당|주점|술집|매장|가게|학생|업체", raw):
+        return []
+    if "더리터24" in raw:
+        return []
+    if not named and any(len(compact(p["name"].split()[0])) >= 3 and compact(p["name"].split()[0]) in raw
+                         for p in places if not p.get("partner")):
+        return []
+    if named:
+        found = named
+    elif "카페" in raw or "커피숍" in raw:
+        found = [p for p in found if "카페" in p["category"] or "커피" in p["category"]]
+    elif re.search("술집|주점|포차", raw):
+        found = [p for p in found if re.search("주점|이자카야", p["category"]) or p["partner"]["label"] in ("합","정든닭발")]
+    elif re.search("디저트|케이크", raw):
+        found = [p for p in found if re.search("디저트|케이크|베이커리", p["category"])]
+    if re.search("행궁|팔달구",raw):
+        found = [p for p in found if "팔달구" in p["address"]]
+    elif re.search("근처|주변|율전동",raw):
+        found = [p for p in found if "장안구" in p["address"]]
+    rate = re.search(r"(\d+)\s*(?:%|퍼센트|프로)", text)
+    if rate:
+        found = [p for p in found if re.search(r"(?<!\d)"+rate[1]+"%", p["partner"]["benefit"])]
+    elif not named and "할인" in raw:
+        found = [p for p in found if re.search("할인|→",p["partner"]["benefit"])]
+    if not named and "음료" in raw and re.search("제공|서비스|무료|주는",raw):
+        found = [p for p in found if re.search("음료[^\n]*(제공|서비스)|이벤트.*음료수",p["partner"]["benefit"])]
+    return sorted(found, key=lambda p:p["name"])
+
+
+def offer_lines(place):
+    offer = place["partner"]
+    return " · ".join(filter(None, (offer["benefit"], offer["conditions"], offer["warning"])))

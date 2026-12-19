@@ -377,6 +377,12 @@ window.VisitorTools = (() => {
     return true;
   }
 
+  function searchPartners() {
+    if (!served || state.mode === "tour" || !/제휴|스꾸패스|skkupass|할인|혜택|총학(?:생회)?(?:업체|식당|카페)|음료수?.{0,5}(무료|서비스|제공)/i.test(state.query.replace(/\s+/g, ""))) return false;
+    searchServer(false, state.query);
+    return true;
+  }
+
   function searchMealRecommendation() {
     if (!served || state.mode !== "restaurant") return false;
     const question = $("place-query").value.trim();
@@ -441,7 +447,7 @@ window.VisitorTools = (() => {
       if (request !== controller) return;
       const recommendation = result.answer?.recommendation;
       previousRecommendationIds = recommendation ? result.answer.references.map(ref => ref.id) : [];
-      if (useAI && result.analysis.fallback_reason !== "private_input" &&
+      if (useAI && result.analysis.operation !== "partner" && result.analysis.fallback_reason !== "private_input" &&
           !result.analysis.amenity &&
           !["campus-indoor-guide", "campus-route", "campus-advisory", "campus-room"].includes(result.analysis.source)) {
         const guide = StudentSearch.lookup(q, byNumber);
@@ -477,7 +483,8 @@ window.VisitorTools = (() => {
       if (useAI && !followUp && !networkFallback && result.analysis.fallback_reason !== "private_input") {
         previousAIQuestion = q;
       }
-      const answerMode = useAI && ["restaurant", "facility"].includes(result.query.kind) ? result.query.kind : mode;
+      const partnerSearch = result.analysis.operation === "partner";
+      const answerMode = (useAI || partnerSearch) && ["restaurant", "facility"].includes(result.query.kind) ? result.query.kind : mode;
       if (answerMode !== mode) {
         state.mode = answerMode;
         state.area = null;
@@ -513,7 +520,7 @@ window.VisitorTools = (() => {
         networkFallback || result.analysis.fallback_reason ? "일반 검색 결과를 표시합니다." : "";
       const alternative = result.relaxed_conditions?.length ? "완화 조건 · " + result.relaxed_conditions.join(", ") : "";
       span.textContent = [source, useAI ? "" : result.message, alternative].filter(Boolean).join(" · ");
-      if (result.answer && (useAI || recommendation || result.analysis.search_expansion || result.analysis.food_profile ||
+      if (result.answer && (partnerSearch || useAI || recommendation || result.analysis.search_expansion || result.analysis.food_profile ||
           sources.length || result.answer.show_pins || result.answer.named_route ||
           ["campus-access-guide", "campus-room"].includes(result.analysis.source))) {
         const visible = new Map(resultRows().map(place => [place.kind + "/" + place.id, place]));
@@ -969,7 +976,7 @@ window.VisitorTools = (() => {
     showAIAvailability("AI 검색은 실행된 서비스에서 사용할 수 있습니다.", {link:true});
     $("tour-intro-text").textContent = "신입생 투어는 실행된 서비스에서 이용할 수 있습니다.";
   }
-  return {tourPlaces, clear, selected, cancelSearch, searchAI:() => searchServer(true), searchCampusAdvisory,
+  return {searchPartners, tourPlaces, clear, selected, cancelSearch, searchAI:() => searchServer(true), searchCampusAdvisory,
     searchMealRecommendation, searchRegisteredFallback, useMealLocation,
     applyMealFilters, clearMealFilters, showSchoolMeals,
     resetConversation: () => { previousAIQuestion = ""; previousRecommendationIds = []; }};

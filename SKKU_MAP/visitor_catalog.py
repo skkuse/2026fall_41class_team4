@@ -5,6 +5,7 @@ from datetime import datetime, time, timedelta
 import re
 import unicodedata
 
+from data.partner_search import matching_partners, offer_lines
 from data.restaurant_distance import distance
 from meal_context import EXTRAS, priority
 from restaurant_hours import DAYS, active_hours, display_clock, registered_hours
@@ -455,8 +456,15 @@ def catalog_answer(places, query, now, normalize, canonical_dish, origin, *, ori
     if op == "nutrition":
         return answer_data("등록 메뉴에는 제공량당 열량 정보가 없어 요청하신 기준을 확인할 수 없습니다.")
     if op == "partner":
-        return answer_data("등록 식당에서 현재 유효한 스꾸패스 제휴점과 혜택을 확인할 수 없습니다. 총학생회 제휴 공지를 확인해 주세요.",
-                           sources=({"title":"총학생회 제휴 공지","url":"https://student.skku.edu/student/promotion.do"},))
+        found = matching_partners(places, query.dish, category)
+        if not found:
+            return answer_data("조건에 맞는 총학생회 제휴 업체를 등록 자료에서 찾지 못했습니다.")
+        for place in found:
+            place["recommendation_reason"] = offer_lines(place)
+        summary = (found[0]["name"] + " · " + offer_lines(found[0]) if len(found) == 1 else
+                   f"총학생회 제휴 업체 {len(found)}곳입니다. 매장을 선택하면 혜택과 유의사항을 볼 수 있어요.")
+        summary += "\n제58대 총학생회 자료에 유효기간이 없어 방문 전 매장에 확인해 주세요."
+        return answer_data(summary, found)
     if op in SCHEDULE_OPERATIONS and op != "open_cheapest":
         return analyze_schedule(places, query, now)
     if op == "location" and places:

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sqlite3
 
+from data.partner_search import offers
 from data.building_introductions import building_introductions
 
 
@@ -44,11 +45,14 @@ def restaurant_places(db, identifier=None):
         FROM restaurants r LEFT JOIN restaurant_locations l ON l.restaurant_id=r.id
         LEFT JOIN restaurant_map_links m ON m.restaurant_id=r.id
         LEFT JOIN restaurant_sources s ON s.restaurant_id=r.id""" + filter_sql + " ORDER BY r.id", args)
+    partners = offers(db)
     menus = defaultdict(list)
     where = " WHERE restaurant_id=?" if identifier is not None else ""
     for row in records(db, "SELECT restaurant_id,name,price,price_status FROM menu_items" + where + " ORDER BY id", args):
         menus[row.pop("restaurant_id")].append(row)
     for place in places:
+        if place["id"] in partners:
+            place["partner"] = partners[place["id"]]
         place.update(kind="restaurant", menus=menus[place["id"]])
     return places
 

@@ -19,6 +19,7 @@ from data.indoor_connections import (ACCESSIBLE_RESTROOM_BUILDINGS, ACCESSIBLE_R
                                     ENGINEERING_ENTRANCE_SOURCE, ENGINEERING_FIRST, ENGINEERING_SECOND,
                                     LIBRARY_ENTRANCE_GUIDE, LIBRARY_ENTRANCE_SOURCES,
                                     SCIENCE_BUILDINGS, engineering_bridge, passage_guide)
+from data.partner_search import partner_question
 from data.restaurant_distance import distance
 from data.tour_stops import TOUR
 from food_profiles import CAFE_DESSERT, EXTRA_MENU, requested_profile
@@ -709,7 +710,7 @@ def restaurant_catalog_result(db, request, text, kind, category, intent=None):
             origin_name = named[0] if named else "선택한 출발지"
         else:
             origin_name = "선택한 출발지"
-    rows = [] if query.operation in {"needs_context", "nutrition", "partner"} else restaurant_places(db)
+    rows = [] if query.operation in {"needs_context", "nutrition"} else restaurant_places(db)
     places, answer = catalog_answer(rows, query, datetime.now(KST), normalize, canonical_dish, origin,
                                    origin_name=origin_name, category=category, location=location)
     if query.scope == "outside" and query.operation not in {"needs_context", "nutrition", "partner"}:
@@ -1027,6 +1028,14 @@ def search(db, request):
                 query = replace(query, text=text)
         except (ValueError, TypeError, KeyError, RecursionError, OSError):
             analysis["fallback_reason"] = "provider_unavailable"
+
+    if partner_question(text) or (intent and (intent.get("catalog") or {}).get("operation") == "partner"):
+        places, answer = catalog_answer(restaurant_places(db), CatalogQuery("partner", "all", dish=text),
+                                        datetime.now(KST), normalize, canonical_dish, None, category=category)
+        analysis.update(operation="partner", interpreted_by=analysis["source"], source="catalog")
+        return {"query": asdict(replace(query, kind="restaurant")), "analysis": analysis,
+                "match_type": "exact" if places else "empty", "places": places,
+                "message": "", "relaxed_conditions": [], "answer": answer}
 
     can_review = use_ai and analysis["fallback_reason"] != "private_input"
     proposed = intent.get("route") if intent and intent["scope"] == "route" else None

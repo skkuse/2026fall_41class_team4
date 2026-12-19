@@ -73,7 +73,7 @@ const buildingRows = campus.buildings.filter(place => place.point).map(place => 
   index: searchable([buildingName(place), place.name, ...(aliases[place.id] || [])])
 })).sort((a,b) => (a.number || "999").localeCompare(b.number || "999"));
 const foodRows = restaurants.map(place => ({...place, kind: "restaurant",
-  index: lookupWord(searchable([place.name, place.category, place.address])),
+  index: lookupWord(searchable([place.name, place.category, place.address, ...(place.partner ? [place.partner.label, "제휴", "스꾸패스"] : [])])),
   menuKeys: place.menu.map(item => ({key:lookupWord(item[0]),
     price:item[2] === "fixed" ? (item.length > 4 ? item[4] : item[1]) : null})),
   prices: place.menu.filter(item => item[2] === "fixed")
@@ -817,6 +817,13 @@ function choose(place, pan = true) {
   hours.hidden = place.kind !== "restaurant";
   hours.replaceChildren();
   if (!hours.hidden) {
+    if (place.partner) {
+      const p = place.partner;
+      hours.append(html("p", "총학생회 제휴 혜택 · " + p.benefit));
+      if (p.conditions) hours.append(html("p", "유의사항 · " + p.conditions));
+      if (p.warning) hours.append(html("p", p.warning));
+      hours.append(html("p", p.source + " · 유효기간 미기재, 방문 전 확인해 주세요."));
+    }
     hours.append(html("p", "운영시간 · " + (place.operating_hours || "정보 미등록")));
     if (place.phone) hours.append(html("p", "전화 · " + place.phone));
   }
@@ -953,7 +960,7 @@ $("place-search").onsubmit = event => {
   clearDetail();
   render();
   if ($("ai-search").checked && !$("ai-search").disabled) window.VisitorTools?.searchAI();
-  else if (!window.VisitorTools?.searchCampusAdvisory() && !window.VisitorTools?.searchMealRecommendation() &&
+  else if (!window.VisitorTools?.searchPartners() && !window.VisitorTools?.searchCampusAdvisory() && !window.VisitorTools?.searchMealRecommendation() &&
            !window.VisitorTools?.searchRegisteredFallback()) {
     window.VisitorTools?.applyMealFilters();
   }
