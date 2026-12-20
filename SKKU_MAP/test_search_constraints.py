@@ -64,6 +64,16 @@ class SearchConstraintTests(unittest.TestCase):
             self.assertEqual(send.call_count, 2)
             self.assertEqual(send.call_args_list[0].args[-1], send.call_args_list[1].args[-1])
 
+    def test_compound_won(self):
+        from visitor_service import normalize_menu_prices
+        self.assertEqual(normalize_menu_prices("팔천오백 원 이하"), "8500원 이하")
+        self.assertEqual(normalize_menu_prices("1만 2천 5백 원 미만"), "12500원 미만")
+        with closing(open_database()) as db:
+            r = search(db, {"kind":"restaurant","q":"초코라떼 3천5백 원 이하인 카페"})
+            self.assertEqual(r["query"]["max_price"], 3500)
+            self.assertTrue(r["places"])
+            self.assertTrue(all(m["price"] <= 3500 for p in r["places"] for m in p["matching_menu"]))
+
     def test_room_tour_and_meal_language(self):
         with closing(open_database()) as db:
             def ask(text, kind="facility"):

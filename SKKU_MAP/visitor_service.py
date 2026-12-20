@@ -85,7 +85,20 @@ def meal_origin(db, origin):
 OUTSIDE_ANSWER = "검색 결과가 없습니다. 성균관대학교 자연과학캠퍼스의 시설·호실, 도보 길안내, 캠퍼스 투어와 주변 식당을 안내합니다. 이 범위에서 질문해 주세요."
 
 
+COMPOUND_WON = re.compile(
+    r"(?<![\w.])(?:(?P<man>[0-9일이삼사오육칠팔구]?)\s*만\s*)?"
+    r"(?P<thousand>[0-9일이삼사오육칠팔구]?)\s*천\s*(?P<hundred>[0-9일이삼사오육칠팔구]?)\s*백\s*원"
+)
+
+
+def compound_won(match):
+    def digit(part):
+        return 0 if part is None else int(KOREAN_THOUSANDS.get(part, part or "1"))
+    return f"{digit(match['man'])*10000 + digit(match['thousand'])*1000 + digit(match['hundred'])*100}원"
+
+
 def normalize_menu_prices(text):
+    text = COMPOUND_WON.sub(compound_won, text)
     text = re.sub(r"(?<!\w)(\d*)\s*만\s*(\d{1,4}|\d,\d{3})\s*원",
                   lambda m: f"{int(m[1] or 1) * 10000 + int(m[2].replace(',', ''))}원", text)
     text = re.sub(r"예산(?:은|이)?\s*([일이삼사오육칠팔구])천\s*원(?:이야|입니다|이에요)",
