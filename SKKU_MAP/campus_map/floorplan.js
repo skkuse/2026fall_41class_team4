@@ -830,7 +830,7 @@ const FloorPlan = (() => {
         group.append(label({...item, point: point(item.point)}, width < name.length * 6.2 * unit, yScale, unit, width * .91));
       } else {
         drawServiceArea(group, item, point, unit, yScale);
-        if (item.kind==="entry" && (clean?.interior || clean?.openings?.length)) {
+        if (item.kind==="entry" && (layout.schematic?.interior || layout.schematic?.openings?.length)) {
           // Keep the existing accessible hit area but avoid superimposing the legacy brown icon.
           group.querySelector("g")?.setAttribute("visibility","hidden");
         }
