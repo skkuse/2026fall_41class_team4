@@ -85,3 +85,31 @@ class SearchConstraintTests(unittest.TestCase):
             result = ask("12분밖에 없는데 밥 먹고 올 수 있어? 먹는 데만 15분 필요해.", "restaurant")
             self.assertEqual(result["analysis"]["meal"]["dining_minutes"], 15)
             self.assertFalse(result["places"])
+
+    def test_korean_won_boundaries(self):
+        from visitor_service import normalize_menu_prices, parse_menu_budget
+        for phrase, amount in [("만이천", 12000), ("만 이천", 12000), ("일만 이천", 12000),
+                               ("1만이천", 12000), ("만2천", 12000), ("1만2,000", 12000),
+                               ("십이만 삼천사백오십육", 123456), ("이만 오천", 25000),
+                               ("오천오백", 5500), ("삼천오백", 3500), ("1.2만", 12000)]:
+            for suffix in ("이내", "까지", "이하", "미만", "아래"):
+                with self.subTest(phrase=phrase, suffix=suffix):
+                    _, limit = parse_menu_budget(normalize_menu_prices(f"{phrase} 원 {suffix}"))
+                    self.assertEqual(limit, amount - int(suffix in ("미만","아래")))
+        self.assertEqual(normalize_menu_prices("21동에서 26동까지 15분"), "21동에서 26동까지 15분")
+
+    def test_spoken_budget_overrides_model_rounding(self):
+        intent = dict(scope="restaurant", target="menu", keyword="토마토파스타",
+                      max_price=11999, dining_minutes=15, legs=2, limit_minutes=45)
+        with (closing(open_database()) as db,
+              patch("visitor_service.ai_status", return_value={"available":True}),
+              patch("visitor_service.interpret_question",return_value=intent),
+              patch("visitor_service.review_compound_result",side_effect=lambda result, enabled:result)):
+            for ai in (False, True):
+                for suffix, expected in [("까지",12000), ("이내",12000), ("미만",11999)]:
+                    q = f"왕복 45분 안에 토마토파스타 먹을 곳, 식사 15분, 만이천 원{suffix}"
+                    r = search(db, dict(q=q,kind="restaurant",use_ai=ai))
+                    self.assertEqual(r["query"]["max_price"],expected)
+                    self.assertEqual(r["analysis"]["meal"],dict(limit_minutes=45,legs=2,dining_minutes=15))
+                    self.assertTrue(r["places"])
+                    self.assertTrue(all(m["price"] <= expected for p in r["places"] for m in p["matching_menu"]))

@@ -595,12 +595,12 @@ new ResizeObserver(() => {
 let floorZoom = 100;
 let floorOpener;
 function setFloorZoom(value) {
-  floorZoom = Math.max(100, Math.min(250, value));
+  floorZoom = Math.max(100, Math.min(600, value));
   const viewport = $("detail-floor-vector").parentElement;
   viewport.style.setProperty("--floor-zoom", floorZoom + "%");
   viewport.toggleAttribute("data-zoomed", floorZoom > 100);
   $("floor-zoom-out").disabled = floorZoom === 100;
-  $("floor-zoom-in").disabled = floorZoom === 250;
+  $("floor-zoom-in").disabled = floorZoom === 600;
   if (floorZoom === 100) viewport.scrollTo(0,0);
 }
 $("floor-zoom-out").onclick = () => setFloorZoom(floorZoom - 50);
@@ -628,56 +628,132 @@ function showFloor(building, initial, room, actions) {
   levels.replaceChildren();
   vector.replaceChildren();
   if (!codes.length) return;
-  const title = buildingName(building);
-  const enlarge = action("도면 크게 보기", () => {
-    floorOpener = enlarge;
-    $("floor-dialog-title").textContent = title + " 층별 도면";
-    $("floor-dialog-content").append(floorSection);
-    floorDialog.showModal();
-  });
+  const enlarge = action("도면 크게 보기", () => {});
   enlarge.className = "primary-action floor-detail-link";
   enlarge.setAttribute("aria-haspopup", "dialog");
   $("open-route-floor").onclick = () => enlarge.click();
   actions.append(enlarge);
-  const open = code => {
-    const floor = building.floors[code];
-    const active = floor.plans.map(photo => FloorPlan.resolve(building.id, code, photo, true))
-      .find(layout => layout?.schematic);
+  const groups = [[48,18,19],[20,21,22]];
+  const groupFor = id => groups.find(ids=>ids.includes(id));
+  const layoutAt = (id,code) => buildings.get(id)?.floors[code]?.plans
+    .map(photo=>FloorPlan.resolve(id,code,photo,true)).find(layout=>layout?.schematic);
+  const controls = $("detail-floor-options") || html("div","","detail-floor-controls");
+  controls.id = "detail-floor-options";
+  levels.after(controls);
+  const open = (code, owner=building.id, mode="all", target="") => {
+    const current = buildings.get(owner), floor = current.floors[code];
+    const group = groupFor(owner);
+    const primary = layoutAt(owner,code);
+    const combined = group && FloorPlan.linked(group.map(id=>layoutAt(id,code)));
+    const directory = primary?.schematic.directory;
+    const reference = mode==="directory" && directory;
+    const joined = mode==="bridge" && FloorPlan.bridge([
+      FloorPlan.linked(groups[1].map(id=>layoutAt(id,"2F"))),
+      FloorPlan.linked(groups[0].map(id=>layoutAt(id,"3F")))
+    ]);
+    const active = joined || (reference ? {...primary,schematic:directory,features:directory.features} :
+      mode==="all" && combined || primary);
+    const scope = joined ? groups.flat() : active?.wings ? group : [owner];
+    const levelOfBridge = id => groups[0].includes(id) ? "3F" : "2F";
+    const levelOf = id => joined ? levelOfBridge(id) : code;
+    const floorRooms = scope.flatMap(id=>buildings.get(id).floors[levelOf(id)].rooms);
+    const family = group===groups[0] ? "제1공학관" : "제2공학관";
+    const caption = active?.wings ? family + " " + group.map(id=>buildings.get(id).number).join("·")+"동" : buildingName(current);
+    const linkedRooms = group ? groups.flat().flatMap(id => {
+      const wing = buildings.get(id);
+      return Object.keys(wing.floors).flatMap(level => {
+        if (scope.includes(id) && level===levelOf(id)) return [];
+        return (layoutAt(id,level)?.features || []).filter(f=>f.kind==="room")
+          .map(f=>({id,level,number:wing.number,label:wing.floors[level].label,room:f.id}));
+      });
+    }) : [];
+    const heading = joined ? "공학관 6개 동 · 구름다리 연결도" : caption+" "+floor.label+(reference?" · 안내판":"");
+    $("floor-dialog-title").textContent=heading;
+    enlarge.onclick = () => {
+      floorOpener=enlarge;
+      $("floor-dialog-title").textContent=heading;
+      $("floor-dialog-content").append(floorSection);
+      floorDialog.showModal();
+    };
+    controls.replaceChildren();
+    function option(label,handler,pressed) {
+      const button=action(label,handler);
+      if (pressed!==undefined) button.setAttribute("aria-pressed",String(pressed));
+      controls.append(button);
+    }
+    if (combined) {
+      option("연결도",()=>open(code,owner,"all",selected?.level===code?selected.id:""),!!active.wings);
+      for (const id of group) option(buildings.get(id).number+"동",()=>open(code,id,"single",
+        selected?.owner===id ? selected.id : ""),!joined && !active.wings && id===owner);
+    }
+    if (group) {
+      option("6개 동 전체",()=>open(code,owner,"bridge",selected?.level===levelOfBridge(selected?.owner)?selected?.id:""),!!joined);
+      const first = group===groups[0];
+      const bridgeFloor = first ? "3F" : "2F";
+      option(code===bridgeFloor ? (first?"구름다리 → 25동 2층":"구름다리 → 23동 3층") :
+        (first?"연결층 3층 보기":"연결층 2층 보기"),()=>code===bridgeFloor ?
+          open(first?"2F":"3F",first?20:19) : open(bridgeFloor,owner));
+      controls.append(html("small", (first?"21동 ↔ 22동 ↔ 23동 · 3층":"25동 ↔ 26동 ↔ 27동 · 2층")+
+        " 연결 복도　|　구름다리 23동 3층 ↔ 25동 2층"));
+    }
+    if (directory) {
+      option("기본 도면",()=>open(code,owner,"single",selected?.id),!reference);
+      option("안내판 판독도",()=>open(code,owner,"directory",selected?.id),!!reference);
+      if (reference) controls.append(html("small","안내판에서 확인한 구획입니다. 실제 축척과 다르며 길안내는 기본 도면을 사용합니다."));
+    }
+    controls.hidden=!controls.childElementCount;
+    levels.replaceChildren();
+    for (const level of Object.keys(current.floors).sort((a,b)=>levelNumber(b)-levelNumber(a))) {
+      const button=action(current.floors[level].label,()=>open(level,owner,mode==="single"?"single":"all"));
+      button.dataset.floor=level;
+      levels.append(button);
+    }
+    input.placeholder=group?"두 공학관 호실 번호 또는 이 층 시설명":"호실 번호 또는 시설명";
     let selected;
     input.value = "";
     enlarge.hidden = !active;
-    for (const button of levels.children) button.setAttribute("aria-pressed", String(button.dataset.floor === code));
+    for (const button of levels.children) button.setAttribute("aria-pressed", String(!joined && button.dataset.floor === code));
     const select = item => {
       selected = item;
-      const destination = item?.kind === "room" && facilityRows.find(place => place.building === building.id &&
-        place.floor === code && place.room === item.id && place.has_route_node);
+      const destination = item?.kind === "room" && facilityRows.find(place => place.building === (item.owner ?? owner) &&
+        place.floor === (item.level ?? code) && place.room === item.id &&
+        (place.has_route_node || window.campusDiscovery.route_buildings?.includes(place.building)));
+      roomRoute.textContent = destination?.has_route_node ? "이 호실까지 길안내" :
+        Number.isInteger(destination?.id) ? "이 호실을 목적지로 선택" : "이 건물로 길안내";
       roomRoute.hidden = !destination || state.selected?.id === destination.id;
       roomRoute.onclick = () => {
         if (floorDialog.open) floorDialog.close();
         choose(destination);
         $("route-consent").focus({preventScroll:true});
       };
-      status.textContent = [item?.id && item.kind === "room" ? item.id : "", item?.kind === "room"
-        ? floor.rooms.find(space => space.number === item.id)?.name : item?.name,
+      status.textContent = [item?.wing && item.kind==="room" ? item.wing+"동 "+parseInt(item.level)+"층" : "", item?.id && item.kind === "room" ? item.id : "", item?.kind === "room"
+        ? floorRooms.find(space => space.number === item.id)?.name : item?.name,
         item?.kind === "room" && (active?.trace || active?.schematic) && !item.shape ? "방 경계 확인 필요" : "",
+        item?.wing && destination && !destination.has_route_node ?
+          (Number.isInteger(destination.id) ? "건물 출입구 기준 안내" : "도면 표기 호실 · 소속 건물까지만 안내") : "",
         item?.separate ? "본도면과 연결 위치 확인 필요" : "",
         item?.kind === "restroom" && !item.shape ? "위치 확인 · 경계 미확인" : "",
         item && item.kind !== "room" && item.kind !== "restroom" && !item.shape ? "공간 경계 확인 필요" : "",
         item?.entranceEvidence ? item.entranceEvidence + "에서 문 위치 확인" : ""].filter(Boolean).join(" · ");
+      if (item && joined && floorDialog.open && floorZoom===100 && input.value) setFloorZoom(200);
       for (const feature of floorSection.querySelectorAll("[data-feature]")) {
         feature.setAttribute("aria-pressed", String(feature.dataset.feature === item?.id));
+        if (feature.dataset.feature === item?.id && vector.contains(feature) && floorZoom>100) {
+          const rect=feature.getBoundingClientRect(), view=vector.parentElement, frame=view.getBoundingClientRect();
+          view.scrollBy(rect.left+rect.width/2-frame.left-frame.width/2,rect.top+rect.height/2-frame.top-frame.height/2);
+        }
       }
     };
     const listRooms = () => {
-      const term = normalize(input.value.trim());
-      const spaces = new Map(floor.rooms.map(space => [space.number, space]));
+      const term = normalize(input.value.trim()).replace(/(\d[a-z]?)호(?:실)?$/, "$1");
+      const spaces = new Map(floorRooms.filter(space=>!reference || active.features.some(f=>f.id===space.number)).map(space => [space.number, space]));
       for (const marker of active?.schematic?.features || []) {
         if (marker.kind === "room" && !spaces.has(marker.id)) spaces.set(marker.id, {number: marker.id, name: ""});
       }
       const options = [...spaces.values()].filter(space => normalize(space.number + " " + space.name).includes(term));
       const rows = options.map(space => {
         const marker = active?.features.find(item => item.kind === "room" && item.id === space.number);
-        const label = [space.number, space.name].filter(Boolean).join(" · ");
+        const label = [marker?.wing ? marker.wing+"동" : "", space.number, space.name].filter(Boolean).join(" · ");
         const row = html("li");
         if (marker) {
           const button = action(label + (marker.separate ? " · 연결 위치 확인 필요" : ""), () => select(marker));
@@ -696,18 +772,27 @@ function showFloor(building, initial, room, actions) {
         row.append(button);
         rows.push(row);
       }
+      if (term.length >= 3) {
+        for (const link of linkedRooms) {
+          if (!normalize(link.room).includes(term)) continue;
+          const row=html("li");
+          row.append(action(link.number+"동 "+link.label+" · "+link.room,
+            ()=>open(link.level,link.id,"all",link.room)));
+          rows.push(row);
+        }
+      }
       if (!rows.length) rows.push(html("li", "이 층에서 일치하는 공간을 찾지 못했습니다."));
       results.replaceChildren(...rows);
     };
     const draw = id => {
       vector.replaceChildren();
       setFloorZoom(100);
-      const drawing = active && FloorPlan.drawVector(active, title + " " + floor.label, select);
+      const drawing = active && FloorPlan.drawVector(active, heading, select);
       vector.hidden = !drawing;
       if (drawing) {
         vector.append(drawing);
         FloorPlan.fitRoomLabels(drawing);
-        FloorPlan.showRoute(drawing, active, floorRoute);
+        if (!reference) FloorPlan.showRoute(drawing, active, floorRoute);
       }
       select(active?.features.find(item => item.id === id));
       if (!drawing) status.textContent = "등록된 도면이 없습니다.";
@@ -723,16 +808,11 @@ function showFloor(building, initial, room, actions) {
       if (event.key === "Enter") results.querySelector("button")?.click();
     };
     refreshFloorRoute = () => {
-      if (active && vector.firstElementChild) FloorPlan.showRoute(vector.firstElementChild, active, floorRoute);
+      if (!reference && active && vector.firstElementChild) FloorPlan.showRoute(vector.firstElementChild, active, floorRoute);
     };
-    draw(code === initial ? room : "");
+    draw(target);
   };
-  for (const code of codes) {
-    const button = action(building.floors[code].label, () => open(code));
-    button.dataset.floor = code;
-    levels.append(button);
-  }
-  open(codes.includes(initial) ? initial : codes.includes("1F") ? "1F" : codes[0]);
+  open(codes.includes(initial) ? initial : codes.includes("1F") ? "1F" : codes[0],building.id,"all",room);
 }
 
 function levelNumber(label) {

@@ -48,7 +48,7 @@ CASUAL_MEAL = re.compile(
     r"(?:아무(?:식당|음식점|밥집)(?:이나|나)?|식당|밥집|메뉴|밥(?:메뉴|집)?|식사(?:메뉴)?|학식)(?:를|을)?"
     r"(?:추천|골라)(?:해줘|해주세요|해줄래|줘|주세요|줄래)?[?!.]*"
 )
-KOREAN_THOUSANDS = {name: str(number) for number, name in enumerate("일이삼사오육칠팔구", 1)}
+WON_DIGITS = {name: str(number) for number, name in enumerate("일이삼사오육칠팔구", 1)}
 SPOKEN_PREFIX = re.compile(r"^(?:어디(?:에서|서)|(?:가까운|주변|근처)\s+(?=\S))\s*")
 SPOKEN_SUFFIX = re.compile(r"\s*(?:어디(?:에서|서)?\s*(?:먹(?:을까|지|어요|나요))?|할\s*수\s*있(?:어|나요|을까|어요)|먹(?:을까|지|어요|나요)|추천해\s*주세?요)\s*[?!。.]?$")
 
@@ -85,28 +85,53 @@ def meal_origin(db, origin):
 OUTSIDE_ANSWER = "검색 결과가 없습니다. 성균관대학교 자연과학캠퍼스의 시설·호실, 도보 길안내, 캠퍼스 투어와 주변 식당을 안내합니다. 이 범위에서 질문해 주세요."
 
 
-COMPOUND_WON = re.compile(
-    r"(?<![\w.])(?:(?P<man>[0-9일이삼사오육칠팔구]?)\s*만\s*)?"
-    r"(?P<thousand>[0-9일이삼사오육칠팔구]?)\s*천\s*(?P<hundred>[0-9일이삼사오육칠팔구]?)\s*백\s*원"
+# Keep the currency marker mandatory so room numbers and travel times stay untouched.
+WON_AMOUNT = re.compile(
+    r"(?<![\w.])(?P<number>[0-9일이삼사오육칠팔구십백천만]+"
+    r"(?:\s+[0-9일이삼사오육칠팔구십백천만]+)*)\s*원"
 )
+WON_UNITS = {"만": 10000, "천": 1000, "백": 100, "십": 10}
 
 
-def compound_won(match):
-    def digit(part):
-        return 0 if part is None else int(KOREAN_THOUSANDS.get(part, part or "1"))
-    return f"{digit(match['man'])*10000 + digit(match['thousand'])*1000 + digit(match['hundred'])*100}원"
+def won_group(number):
+    """Parse a group below 만, with implicit one before 천, 백 or 십."""
+    total, previous = 0, 10000
+    pending = ""
+    for token in re.findall(r"[0-9]+|.", number):
+        if token in WON_UNITS:
+            unit = WON_UNITS[token]
+            value = int(pending or "1") * unit
+            if unit >= previous or value >= previous:
+                return None
+            total += value
+            previous, pending = unit, ""
+        elif pending:
+            return None
+        else:
+            pending = WON_DIGITS.get(token, token)
+    tail = int(pending or "0")
+    if tail >= previous:
+        return None
+    return total + tail
+
+
+def won_amount(match):
+    number = "".join(match["number"].split())
+    if not any(unit in number for unit in WON_UNITS) or number.count("만") > 1:
+        return match[0]
+    high, man, low = number.partition("만")
+    upper = won_group(high or "1") if man else 0
+    lower = won_group(low if man else high)
+    if upper is None or lower is None:
+        return match[0]
+    return f"{upper * 10000 + lower}원"
 
 
 def normalize_menu_prices(text):
-    text = COMPOUND_WON.sub(compound_won, text)
-    text = re.sub(r"(?<!\w)(\d*)\s*만\s*(\d{1,4}|\d,\d{3})\s*원",
-                  lambda m: f"{int(m[1] or 1) * 10000 + int(m[2].replace(',', ''))}원", text)
-    text = re.sub(r"예산(?:은|이)?\s*([일이삼사오육칠팔구])천\s*원(?:이야|입니다|이에요)",
-                  lambda m: KOREAN_THOUSANDS[m[1]] + "천원 이하", text)
-    text = re.sub(r"(?<![\w.])([일이삼사오육칠팔구]?)\s*(천\s*원)(?![가-힣])",
-                  lambda m: KOREAN_THOUSANDS.get(m[1], "1") + m[2], text)
-    text = re.sub(r"([일이삼사오육칠팔구])만\s*원", lambda m: KOREAN_THOUSANDS[m[1]] + "만원", text)
-    text = re.sub(r"(?<![\w.])만\s*원", "1만원", text)
+    text = re.sub(r"(?<=만)(\s*\d),(\d{3})(?=\s*원)", r"\1\2", text)
+    text = re.sub(r"(예산(?:은|이)?)(?=[일이삼사오육칠팔구십백천만\d])", r"\1 ", text)
+    text = WON_AMOUNT.sub(won_amount, text)
+    text = re.sub(r"(예산(?:은|이)?\s*\d+원)(?:이야|입니다|이에요)", r"\1 이하", text)
     if re.search(r"원.*원\s*까지\s*(?:올리|늘리|바꾸)", text):
         text = re.sub(r"(?:\d[\d,]*\s*[만천]?\s*)원\s*(?:미만|이하)?(?=.*원\s*까지\s*(?:올리|늘리|바꾸))", "", text)
     text = re.sub(r"(원)\s*까지", r"\1 이하", text)
@@ -213,7 +238,7 @@ def requested_menu(db, question, keyword, target):
 
 
 def named_facility(db, question, keyword):
-    if not FACILITY_LOCATION_WORDS.search(question) and not re.search(r"호수|방\s*번호|호실|찾아|휴게실", question):
+    if not FACILITY_LOCATION_WORDS.search(question) and not re.search(r"호수|방\s*번호|호실|찾아|휴게실|지하|지상|몇\s*층", question):
         return ""
     raw = normalize(question)
     lounges = list(re.finditer(r"([남여])(?:자|학생)휴게실", raw))
@@ -436,6 +461,14 @@ def rank_places(db, query, plan, meal_form, category, suggest, *, target="genera
             exact.append((rank, place))
         else:
             similar.append((closeness, place))
+    # A department name includes the generic room type. That substring alone
+    # does not mean a second, unrelated room was requested.
+    if kind == "facility" and buildings and exact:
+        for suffix in ("학생회실", "행정실", "사무실", "연구실", "세미나실"):
+            if (raw.count(suffix) == 1 and term != suffix and term.endswith(suffix) and term in raw
+                    and any(normalize(p["name"]) == term for _, p in exact)):
+                exact = [(score,p) for score,p in exact if normalize(p["name"]) != suffix]
+                break
     matches = exact or similar
     matches.sort(key=lambda item: (-item[0], item[1].get("meal_estimate", {}).get("total_minutes", 0),
                                    item[1].get("reference_distance_m", math.inf), item[1]["name"]))
@@ -794,6 +827,26 @@ def industry_second_floor(text):
     return re.search(r"(?:산학협력센터|산학|85동)(?:의)?2층", text)
 
 
+def in_building_lookup(db, text):
+    """Resolve a building used as a search area, not a walking origin."""
+    raw = normalize(text)
+    if re.search(r"길안내|길찾기|도보|걸어서|이동|경로|가는길|어떻게가|통로|연결|구름다리|에서.+까지", raw):
+        return ""
+    if not re.search(r"찾|위치|어디|몇층|어느층|몇호|호실|지하|지상|에서|안에", raw):
+        return ""
+    _, buildings, _, _ = facility_target(db, text, "", "facility")
+    if not buildings:
+        return ""
+    names = {normalize(part) for building in buildings
+             for name, in db.execute("SELECT name FROM facilities WHERE building_id=?", (building,))
+             for part in re.split(r"[()/]", name)}
+    for suffix in ("열람실", "연구실", "강의실", "학생회실", "행정실", "사무실", "세미나실", "복사실", "휴게실", "화장실"):
+        if suffix in raw and any(name.endswith(suffix) for name in names):
+            names.add(suffix)
+    return max((name for name in names if len(name) >= 3 and name in raw),
+               key=lambda name: (len(name), -raw.index(name)), default="")
+
+
 def named_walking_result(db, text, proposed=None):
     raw = normalize(text)
     campus_question = re.sub(r"^(?:성균관대학교|성균관대)?(?:자연과학캠퍼스|자과캠)", "", raw)
@@ -1062,6 +1115,15 @@ def search(db, request):
         except (ValueError, TypeError, KeyError, RecursionError, OSError):
             analysis["fallback_reason"] = "provider_unavailable"
 
+    # A single explicit amount takes precedence over model rounding, including catalog requests.
+    if intent and intent["scope"] == "restaurant" and "원" in text:
+        try:
+            _, stated = parse_menu_budget(normalize_menu_prices(text))
+        except MealInputError:
+            stated = None  # The normal search path handles ambiguous or invalid budgets.
+        if stated is not None and 0 <= stated <= 1_000_000:
+            intent = {**intent, "max_price": stated}
+
     detail = detail_request(db, text)
     if detail and not category and not partner_question(text):
         rid, topic = detail
@@ -1097,6 +1159,10 @@ def search(db, request):
                 "message": "", "relaxed_conditions": [], "answer": answer}
 
     can_review = use_ai and analysis["fallback_reason"] != "private_input"
+    if intent and intent["scope"] == "route" and (facility_name := in_building_lookup(db, text)):
+        intent = {**intent, "scope": "facility", "target": "facility", "keyword": facility_name,
+                  "route": None, "catalog": None}
+        analysis["scope_resolution"] = "registered_facility"
     proposed = intent.get("route") if intent and intent["scope"] == "route" else None
     room_lookup = re.search(r"(?:\d{2}[Bb]?\d{2,4})\s*호", text) and not re.search(r"에서.+까지|길안내", text)
     if room_lookup and intent and intent["scope"] == "route":
