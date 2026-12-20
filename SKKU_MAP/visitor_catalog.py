@@ -105,7 +105,7 @@ CATALOG_SCHEMA = {
         "scope":{"type":"string", "enum":list(MODEL_SCOPES)},
         "category":{"type":"string", "enum":list(MODEL_CATEGORIES)},
         "dish":{"type":"string"},
-        "limit":{"type":["integer", "null"]},
+        "limit":{"type":["integer", "null"], "minimum":1, "maximum":45, "description":"요청한 목록 개수만. 가격과 시간은 제외하며 개수 미지정 시 null"},
         "minute":{"type":["integer", "null"]},
         "weekdays":{"type":"array", "items":{"type":"integer"}},
         "landmark":{"type":"string", "enum":list(MODEL_LANDMARKS)},

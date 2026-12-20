@@ -55,7 +55,10 @@ def normalize_meal_times(question, now=None):
             raise MealInputError("마감 시각은 현재부터 24시간 안에서 입력해 주세요.")
         return f" {remaining}분 이내 "
 
+    text = re.sub(r"한\s*시간도?\s*안\s*남았[^.?!]*[.?!]\s*(?=총\s*\d+\s*분)", "", text)
     text = HOURS.sub(lambda match: f"{duration_minutes(match)}분 ", text)
+    text = re.sub(r"(?:식사에는|(?:밥\s*)?먹(?:을|는))\s*(?=\d+\s*분)", "식사 시간 ", text)
+    text = re.sub(r"(\d+\s*분)\s*(?:정도\s*)?앉아\s*먹", r"식사 시간 \1 먹", text)
     text = DINING_BEFORE.sub(r"식사 시간 \1분", text)
     text = DINING_AFTER.sub(r"식사 시간 \1분", text)
     return DEADLINE.sub(deadline_minutes, text)
