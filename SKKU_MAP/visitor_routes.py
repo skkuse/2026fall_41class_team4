@@ -3,6 +3,7 @@
 from dataclasses import asdict
 import json
 import math
+from pathlib import Path
 
 from campus_weather import campus_rain
 from data.engineering_walk import ENGINEERING_COURTYARD_ENTRANCE, ENGINEERING_REAR_ENTRANCES
@@ -55,9 +56,9 @@ def walking_steps(edges):
     return instructions
 
 
-def floor_endpoints(network, request, positions, splits):
+def floor_endpoints(network, request, positions, splits, sides=None):
     endpoints = []
-    for side, owner in (("origin", request["origin_building_id"]), ("destination", request["id"])):
+    for side, owner in sides or (("origin", request["origin_building_id"]), ("destination", request["id"])):
         floor = request.get(side+"_floor")
         room = request.get(side+"_room")
         if floor is not None:
@@ -86,6 +87,8 @@ def floor_endpoints(network, request, positions, splits):
             endpoints.append(dict(owner=owner, floor=floor))
     for i, endpoint in enumerate(endpoints):
         if "owner" in endpoint:
+            if sides and not endpoint["floor"]:
+                raise ValueError("실내 경로의 층 또는 호실을 지정해 주세요.")
             floor = endpoint["floor"] or endpoints[1-i]["floor"] or "2F"
             if not endpoint["floor"] and not network.get("edges") and floor=="1F" and request["id"]!=request["origin_building_id"] and {
                     request["id"],request["origin_building_id"]}!={49,30}:
@@ -128,7 +131,65 @@ UNDERPASS_EDGES = (
 )
 
 
+# Sign-space door coordinates and audited corridor projections, not GPS fixes.
+# Values: owner, x, y, corridor start/end, interpolation, projected point.
+DOOR_LINKS = json.loads(Path(__file__).with_name("data").joinpath("door_links.json").read_text("utf8"))
+
+
+# Only presentation geometry. The routing graph keeps its original costs.
+INDOOR_DISPLAY = {int(n):tuple(point) for n,point in json.loads(
+    Path(__file__).with_name("data").joinpath("indoor_display.json").read_text("utf8")).items()}
+
+
+def attach_doors(network, available, positions, splits, owners):
+    points = network["points"]
+    for key, (owner, x, y, a, b, t, xy) in DOOR_LINKS.items():
+        door = int(key)
+        if owner not in owners or door not in available[owner]:
+            continue
+        if available[owner][door]["floor"] != "1F" or key in points:
+            continue
+        if any(points.get(str(n), [])[:2] != [owner,"1F"] for n in (a,b)):
+            continue
+        label = available[owner][door]["name"]
+        points[key] = [owner,"1F",x,y,label]
+        landing = a if t == 0 else b
+        if 0 < t < 1:
+            landing = -99000001-len(splits)
+            splits[landing] = (a,b,t)
+            points[str(landing)] = [owner,"1F",*xy,label+" 인근 복도"]
+            positions[landing] = tuple(u+t*(v-u) for u,v in zip(positions[a],positions[b]))
+        cost = max(0.01, math.dist((x,y),xy)*0.08)
+        network["edges"].append([door,landing,cost,"corridor",label+" ↔ 복도",
+                                 owner,"1F",owner,"1F","open","indoor_opening_hours"])
+    network["door_links"] = owners
+
+
 def route(db, request, *, when=None):
+    # A GPS fix cannot identify an indoor floor. Only resolve the destination.
+    if request.get("mode") == "gps" and request.get("through_plan") is True and request.get("kind")=="building":
+        try:
+            return _route(db, request, when=when)
+        except ValueError:
+            fallback = {k:v for k,v in request.items() if k not in {"destination_room","destination_floor","through_plan"}}
+            result = _route(db, fallback, when=when)
+            result["approach_note"] += " 현재 연결 가능한 실내 경로를 확인하지 못해 건물 접근 지점까지만 안내합니다."
+            return result
+    if request.get("kind") == "facility" and request.get("mode") == "gps" and type(request.get("id")) is int:
+        facility = db.execute("SELECT building_id,room,floor FROM facilities WHERE id=? AND node_id IS NULL",
+                              (request["id"],)).fetchone()
+        if facility and facility[1] and not request.get("destination_entrance_id"):
+            try:
+                return _route(db, dict(request, kind="building", id=facility[0], destination_room=facility[1],
+                                       destination_floor=facility[2], through_plan=True), when=when)
+            except ValueError:
+                result = _route(db, request, when=when)
+                result["approach_note"] += " 현재 연결 가능한 실내 경로를 확인하지 못해 건물 접근 지점까지만 안내합니다."
+                return result
+    return _route(db, request, when=when)
+
+
+def _route(db, request, *, when=None):
     kind, identifier = request.get("kind"), request.get("id")
     if kind not in {"building", "facility"} or type(identifier) is not int:
         raise ValueError("교내 길안내 목적지를 선택해 주세요.")
@@ -145,6 +206,9 @@ def route(db, request, *, when=None):
                                               or request.get("origin_entrance_id") is not None
                                               or request.get("destination_entrance_id") is not None):
         raise ValueError("실내 연결 구간은 출발 건물과 도착 건물로 선택해 주세요.")
+    mixed = request.get("through_plan", False)
+    if type(mixed) is not bool or mixed and (indoor or kind != "building"):
+        raise ValueError("도면 연결 요청을 확인해 주세요.")
     target = {kind + "_id": identifier}
     entrance_point = None
 
@@ -165,7 +229,7 @@ def route(db, request, *, when=None):
         start = item[1]
         origin["origin"] = {"kind": "building", "id": origin_id, "name": item[0]}
         entrance = request.get("origin_entrance_id")
-        if entrance is None and not indoor and not request.get("origin_floor") and item[2] == "25" and kind == "building":
+        if entrance is None and not indoor and not mixed and not request.get("origin_floor") and item[2] == "25" and kind == "building":
             wing = db.execute("SELECT building_no FROM buildings WHERE id=?", (identifier,)).fetchone()
             if wing and wing[0] in {"21", "22", "23"}:
                 selected = (ENGINEERING_COURTYARD_ENTRANCE
@@ -175,7 +239,7 @@ def route(db, request, *, when=None):
                     entrance = selected
         if entrance is not None:
             start, origin["origin"]["access_point"], _ = public_entrance(origin_id, entrance)
-        elif not indoor:
+        elif not indoor and not (mixed and (request.get("origin_room") or request.get("origin_floor"))):
             floor = request.get("origin_floor")
             departures = [(n,d["name"]) for n,d in available[origin_id].items()
                           if n in walkable and (not floor or d["floor"] == floor)]
@@ -198,8 +262,7 @@ def route(db, request, *, when=None):
                     for field in ("centers","rooms","points"):
                         network[field].update(plan[field])
                     network["edges"]=plan["edges"]
-                    anchors = {n:(lat,lon) for n,lat,lon in db.execute("SELECT id,latitude,longitude FROM buildings")}
-                    positions.update({int(n):anchors[p[0]] for n,p in plan["points"].items()})
+                    positions.update(INDOOR_DISPLAY)
             endpoints = (floor_endpoints(network,request,positions,splits) if explicit and network
                          else segment_endpoints(data, origin_id, identifier))
             if not endpoints:
@@ -236,6 +299,27 @@ def route(db, request, *, when=None):
         entrance_point = {"kind": "entrance", "id": entrance, "name": name, "floor": floor}
     elif not indoor and kind == "building" and request.get("destination_floor"):
         target["entrance_floor"] = request["destination_floor"]
+    if mixed:
+        sides = [(side, owner) for side, owner in (("origin",request.get("origin_building_id")),("destination",identifier))
+                 if request.get(side+"_room") or request.get(side+"_floor")]
+        if not sides or any(request.get(side+"_entrance_id") is not None or
+                            side=="origin" and request.get("mode")!="named" for side,_ in sides):
+            raise ValueError("출입구와 호실 조건을 확인해 주세요.")
+        network = json.loads(data["indoor_plan_graph"])
+        science = json.loads(data["science_floors"])
+        for field in ("points","centers","rooms"):
+            network[field].update(science[field])
+        positions.update(INDOOR_DISPLAY)
+        endpoints = floor_endpoints(network,request,positions,splits,sides)
+        for (side,owner),point in zip(sides,endpoints):
+            if side=="origin":
+                start, departures = point["node_id"], []
+                origin["origin"].update(floor=point["floor"],access_point=point["name"])
+            else:
+                target = {"target_node":point["node_id"]}
+                entrance_point = dict(kind="indoor_segment",name=point["name"],floor=point["floor"])
+        attach_doors(network,available,positions,splits,{owner for _,owner in sides})
+        plan = network
     options = []
     for node, label in departures or [(start, None)]:
         try:
@@ -257,7 +341,7 @@ def route(db, request, *, when=None):
         "SELECT building_id,node_id,name FROM building_entrances WHERE access_status IN ('public','scheduled')")}
     previous_outdoor = True
     for step in steps:
-        if plan and step["kind"]=="stairs":
+        if plan and step["kind"]=="stairs" and str(step["start"]) in network["points"]:
             start_label=network["points"][str(step["start"])][4]
             if "계단" in start_label:
                 step["name"]=start_label.removesuffix(" 앞")
@@ -271,7 +355,7 @@ def route(db, request, *, when=None):
     floor_geometry = []
     grid = network.get("points",{})
     for step in result["steps"]:
-        if str(step.start) in grid and str(step.end) in grid:
+        if step.kind!="outdoor" and str(step.start) in grid and str(step.end) in grid:
             a,b = grid[str(step.start)],grid[str(step.end)]
             legs = grid_segments(a,b)
             if plan and a[0]!=b[0]:
@@ -324,7 +408,7 @@ def route(db, request, *, when=None):
     if 3954415735 in result["nodes"]:
         approach += " 지관 동쪽 골목은 울타리 바깥입니다. 서부로2126번길 교차로를 경유하며, 보도가 분리되지 않은 구간은 차량에 유의하세요."
     approach = approach.strip()
-    response = {"diagram_only":bool(plan), "approach_note": approach, "node_ids": result["nodes"], "edges": steps, "distance": length, "minutes": math.ceil(length/75),
+    response = {"diagram_only":False, "map_estimated":bool(plan), "approach_note": approach, "node_ids": result["nodes"], "edges": steps, "distance": length, "minutes": math.ceil(length/75),
             "start_point": positions[start], "end_point": positions[result["nodes"][-1]],
             "outdoor_distance_m": result["outdoor_m"], "indoor_distance_m": result["indoor_m"],
             "guidance": walking_steps(steps), "floor_geometry": floor_geometry,
@@ -332,10 +416,36 @@ def route(db, request, *, when=None):
             **origin, **({"route_scope": "indoor_segment"} if indoor else {}),
             "preference": preference, "weather": weather}
     if plan:
-        # Plan weights are relative costs. A building marker supplies map context only.
+        # Show the schematic on the map without presenting its weights as metres.
         response.update(distance=None,indoor_distance_m=None,minutes=None)
         for leg in steps:
-            leg.update(distance=None,coordinates=[])
+            if leg["kind"]!="outdoor":
+                leg["distance"]=None
         for item in response["guidance"]:
-            item.update(distance_m=None,coordinates=[])
+            if item["kind"]!="outdoor":
+                item["distance_m"]=None
+        response["approach_note"] = ("지도 점선은 도면을 맞춘 실내 예상 경로입니다. 층별 이동은 실내 경로 도면에서 확인하세요. "+approach).strip()
+    if mixed:
+        response.update(through_plan=True,route_scope="through_plan")
+        response["transitions"] = []
+        for leg in floor_geometry:
+            if not leg.get("grid"):
+                continue
+            if leg.get("departure") and origin.get("origin",{}).get("floor"):
+                leg["start_label"] = origin["origin"].get("access_point")
+            if leg.get("arrival") and access_point["kind"]=="indoor_segment":
+                leg["end_label"] = access_point.get("name")
+            leg["through_plan"] = True
+        for left,right in zip(steps,steps[1:]):
+            leaving = right["kind"]=="outdoor"
+            if leaving == (left["kind"]=="outdoor"):
+                continue
+            owner = left["end_building"] if leaving else right["start_building"]
+            name = doors.get((owner,left["end"]))
+            if name:
+                response["transitions"].append(name+(" 나가기" if leaving else " 들어가기"))
+                for leg in floor_geometry:
+                    if leg.get("grid")==owner and leg["floor"]=="1F":
+                        leg["door_label"] = response["transitions"][-1]
+        response["approach_note"] += " 호실은 인근 복도까지 안내하며 거리에는 실외 구간만 포함합니다."
     return response

@@ -5,13 +5,11 @@ from dataclasses import asdict, replace
 from datetime import datetime, timedelta
 from difflib import SequenceMatcher
 import math
-import json
-import routing
 from random import sample
 import re
 import unicodedata
 
-from routing import KST, entrance_state
+from routing import KST
 from campus_advisory import campus_advisory_result
 from data.campus_guides import (AMENITY_GUIDE_KEYS, LIBRARY_GUIDE_KEYS, LIBRARY_TOUR_KEYS,
                                 OTHER_CAMPUS, STUDY_GUIDE_KEYS, get_guide, guide_key, purpose_guide_choices)
@@ -958,7 +956,7 @@ def named_walking_result(db, text, proposed=None):
             answer["named_route"]["preview"] = route(db, {"mode":"named", "origin_building_id":origins[0]["id"],
                 "kind":"building", "id":destinations[0]["id"], "preference":preference, **request_fields})
         except ValueError:
-            answer["text"] = ("지금 이용 가능한 지정 출입구를 찾지 못했습니다. 개방 시간과 위치를 확인해 주세요."
+            answer["text"] = ("지정한 출입구의 보행 경로를 찾지 못했습니다. 위치를 확인해 주세요."
                               if request_fields else "출발지와 목적지는 찾았지만 등록된 보행로에서 이어지는 구간을 확인하지 못했습니다.")
         preview = answer["named_route"].get("preview", {})
         if preview.get("approach_note"):
@@ -1062,10 +1060,9 @@ def campus_access_result(db, query, analysis):
             doors = [d for d in doors if side in d[1].split()]
         if not doors:
             return None
-        available = entrance_state(db)[0][owner]
         exterior = any(d[0] in ROADVIEWS for d in doors)
-        message = ("출입구는 " if exterior else "1층 출입구는 ") + ", ".join(d[1] + ("" if d[0] in available else "(개방 시간 외)") for d in doors)
-        message += "입니다. 길안내 시 등록된 개방 시간과 보행 거리를 고려합니다. 실제 개방 여부는 현장에서 확인하세요."
+        message = ("출입구는 " if exterior else "1층 출입구는 ") + ", ".join(d[1] for d in doors)
+        message += "입니다. 길안내는 개방 시간과 관계없이 계산합니다. 실제 개방 여부는 현장에서 확인하세요."
         if exterior:
             message += " 거리뷰에서 외부 문만 확인한 곳은 연결 층이 미확인입니다."
         if len(doors)==1:
@@ -1078,7 +1075,7 @@ def campus_access_result(db, query, analysis):
         sources = (ENGINEERING_ENTRANCE_SOURCE,)
     elif re.fullmatch(r"(?:현재|지금)?(?:우천시?|비오면|비올때)(?:도보)?(?:경로|길)(?:안내|찾기)?(?:가)?(?:가능해|가능한가요|돼|되나요|할수있어|지원해)?", raw):
         message = ("우천 경로 안내를 이용할 수 있습니다. 출발 건물과 도착 건물을 알려주면 등록 보행망에서 실외 거리가 짧은 경로를 계산합니다. "
-                   "실내 통로는 등록된 통행 조건과 시간표에 따라 포함됩니다.")
+                   "실내 통로는 개방 시간에 관계없이 계산합니다.")
     else:
         return None
     return {"query": asdict(replace(query, kind="facility")), "analysis": {**analysis, "source": "campus-access-guide"},
@@ -1100,7 +1097,10 @@ def indoor_level_result(db, query, analysis):
              "디도":"48","화학관":"33","반도체관":"40","산학":"85","CNS":"37","씨엔에스":"37","E센터":"36","이센터":"36",
              "1공학관":"21","2공학관":"25"}
     supported=set(names.values()) | {"22","23","26","27","62"}
-    places_by_no = {p["building_no"]:p for p in building_places(db)}
+    places_by_no = {p["building_no"] or p["name"]:p for p in building_places(db)}
+    for gate in ("북서문","북문","정문","후문"):
+        if gate in places_by_no:
+            names[gate]=gate
     for code,building in places_by_no.items():
         if code and code not in supported and len(building["name"])>1:
             names.setdefault(building["name"].upper().replace(" ",""),code)
@@ -1120,9 +1120,8 @@ def indoor_level_result(db, query, analysis):
             options[side+"_floor"] = "B"+level[2] if level[1] else level[3]+"F"
         if room:
             options[side+"_room"] = room[1]
-    if wings[0]!=wings[1] and not any(set(wings)<=group for group in (
-            SCIENCE_BUILDINGS,{"36","37"},{"21","22","23","25","26","27"},{"33","40"})):
-        return
+    mixed = wings[0]!=wings[1] and not any(set(wings)<=group for group in (
+            SCIENCE_BUILDINGS,{"36","37"},{"21","22","23","25","26","27"},{"33","40"}))
     if not options:
         return
     places = [places_by_no[n] for n in dict.fromkeys(wings)]
@@ -1132,25 +1131,43 @@ def indoor_level_result(db, query, analysis):
     answer = {"references":[{"kind":"building","id":p["id"]} for p in places],"show_pins":True}
     result = dict(query=asdict(replace(query,kind="facility")),match_type="exact",places=places,
                   analysis={**analysis,"source":"campus-indoor-guide"},relaxed_conditions=[],message="",answer=answer)
-    if wings[0] not in supported:
+    if mixed:
+        if any(w in {"36","37"} and (options.get(side+"_floor") in {"B2","B1","7F","8F"} or
+                re.match(r"3[67](?:B|0?[78])",options.get(side+"_room","")))
+               for side,w in zip(("origin","destination"),wings)):
+            answer["text"]="E센터·CNS센터는 지하층 및 7·8층에서 1층까지 이어지는 계단 동선을 확인하지 못했습니다. 건물 출입구를 목적지로 선택하고 층간 이동은 현장 안내를 확인해 주세요."
+            return result
+        if any(w not in supported and any(key.startswith(side+"_") for key in options)
+               for side,w in zip(("origin","destination"),wings)):
+            answer["text"]="지정한 층이나 호실의 실내 이동 경로를 확인할 수 없습니다."
+            return result
+        request.update(indoor_segment=False, through_plan=True,
+                       preference="rain" if re.search("우천|비안|비를|실내|비맞",raw) else "shortest")
+    elif wings[0] not in supported:
         answer["text"]=places[0]["name"]+"은 실내 복도와 계단 위치가 확인되지 않아 층별 경로를 안내할 수 없습니다. 건물 위치와 현장 안내판을 확인해 주세요."
         return result
-    now = routing.datetime.now(KST)
-    rules = json.loads(dataset(db)["indoor_opening_hours"])
-    reference = not routing.schedule_allows(rules,now)
-    if reference:
-        slots = (now.replace(hour=rules["open_hour"],minute=0,second=0,microsecond=0)+timedelta(days=i)
-                 for i in range(8))
-        now = next((dt for dt in slots if routing.schedule_allows(rules,dt)),None)
-        if not now:
-            answer["text"]="실내 통로 개방 일정을 확인하지 못했습니다."
-            return result
     try:
-        preview = route(db,request,when=now)
+        preview = route(db,request)
     except ValueError as exc:
         answer["text"] = str(exc)
         if set(wings)<={"36","37"} and "호의 위치" not in str(exc):
             answer["text"] += " E센터와 CNS센터는 현재 1↔2층과 7↔8층 사이만 층간 이동을 안내합니다."
+        return result
+    if mixed:
+        outside = preview["outdoor_distance_m"]
+        departure = preview["origin"].get("access_point")
+        if not departure or departure=="건물 주변 보행 접근점":
+            departure = places[0]["name"]
+        parts = [departure,*preview["transitions"],
+                 preview["access_point"].get("name") or places[-1]["name"]]
+        message = " → ".join(parts)
+        if outside:
+            message += f" · 실외 약 {round(outside)}m"
+            if request["preference"]=="rain":
+                message += " (실외 이동 필요)"
+        answer.update(text=message+" · "+preview["approach_note"],route_note=message,show_pins=False,
+                      named_route=dict(origins=[start],destinations=[end],preference=request["preference"],
+                                       floor_options=dict(options,through_plan=True),preview=preview))
         return result
     names = {p["id"]:p["building_no"] for p in places_by_no.values()}
     def floor_name(code):
@@ -1165,17 +1182,14 @@ def indoor_level_result(db, query, analysis):
         if label!=sequence[-1]:
             sequence.append(label)
     message = " → ".join(sequence)
-    if preview["diagram_only"]:
-        message += " · 도면 기준 예상 동선입니다. 실내 경로 도면에서 구간을 전환하세요."
+    if preview.get("map_estimated"):
+        message += " · 지도 점선은 실내 예상 경로입니다. 실내 경로 도면에서 층을 전환하세요."
     else:
         message += f" · 실내 약 {round(preview['distance'])}m."
     if any(k.endswith("_room") for k in options):
         message += " 호실 위치는 도면상 가까운 복도를 기준으로 계산합니다."
     if wings[0]!=wings[1]:
         message += " 연결부에 짧은 계단이 있을 수 있습니다."
-    if reference:
-        message = "현재 개방 시간 외입니다. 개방 시간 기준 참고 경로입니다. "+message
-        preview["reference_only"] = True
     answer.update(text=message,route_note=message,show_pins=False,
                   named_route=dict(origins=[start],destinations=[end],preference="rain",
                                    indoor_segment=True,floor_options=options,preview=preview))
@@ -1267,7 +1281,7 @@ def indoor_guide_result(db, query, analysis, proposed):
         answer.update(named_route=segment, show_pins=False,
                       route_note="표시된 층의 실내 구간입니다. 해당 층까지 이동하는 경로는 건물 출입구 안내를 확인하세요.")
     elif len(places) == 2 and set(numbers) <= SCIENCE_BUILDINGS:
-        answer["text"] += " 현재 실내 경로를 계산할 수 없습니다. 건물 개방 시간과 현장 표지를 확인하세요."
+        answer["text"] += " 현재 실내 경로를 계산할 수 없습니다. 연결된 층과 현장 표지를 확인하세요."
         answer["route_note"] = "건물 상세에서 해당 층의 연결도를 확인하세요."
     return {"query": asdict(replace(query, kind="facility")), "match_type": "exact", "places": places,
             "analysis": {**analysis, "source": "campus-indoor-guide"}, "relaxed_conditions": [], "message": "",

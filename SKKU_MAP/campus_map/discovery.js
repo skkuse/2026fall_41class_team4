@@ -653,10 +653,13 @@ function showFloor(building, initial, room, actions) {
   const controls = $("detail-floor-options") || html("div","","detail-floor-controls");
   controls.id = "detail-floor-options";
   levels.after(controls);
-  let indoor=["03","36","37"].includes(building.number), lastStack;
-  const oriented = layout => indoor ? FloorPlan.indoorView(layout) : layout;
+  const orientations = new Map();
+  let lastStack;
+
   const open = (code, owner=building.id, mode="all", target="") => {
     const current = buildings.get(owner), floor = current.floors[code];
+    const indoor = orientations.get(owner) ?? ["03","36","37"].includes(current.number);
+    const oriented = layout => indoor ? FloorPlan.indoorView(layout) : layout;
     const group = groupFor(owner);
     const scienceIds = code==="1F" ? [49,30] : ["2F","3F"].includes(code) ? [23,24,28,49,30] : [];
     const science = scienceIds.includes(owner);
@@ -700,7 +703,7 @@ function showFloor(building, initial, room, actions) {
       const degrees=Math.abs(stacked.turn)||180;
       option(degrees+"° "+(indoor ? "지도 방향으로 보기" : "실내 방향으로 보기"),()=>{
         const query=input.value;
-        indoor=!indoor;
+        orientations.set(owner,!indoor);
         open(code,owner,mode,selected?.id);
         input.value=query;
         input.oninput();
@@ -757,19 +760,26 @@ function showFloor(building, initial, room, actions) {
       if (!leg.diagram || !buildings.get(leg.grid)?.floors[leg.floor]) continue;
       const family = groupFor(leg.grid);
       const shared = family && family.every(id=>layoutAt(id,leg.floor));
-      const key=(centres ? "centres" : shared ? family.join("-") : leg.grid)+"/"+leg.floor;
+      const centreLeg = [87,88].includes(leg.grid);
+      const key=(centreLeg ? "centres" : shared ? family.join("-") : leg.grid)+"/"+leg.floor;
       if (!planStops.has(key)) planStops.set(key,{id:leg.grid,level:leg.floor,shared});
     }
     if (planStops.size && floorRoute.some(s=>s.grid===owner)) {
       for (const {id,level,shared} of planStops.values()) {
-        const prefix=centres ? "연결도" : shared ? (id>=20 && id<=22 ? "2공" : "1공") : buildings.get(id).number+"동";
+        const prefix=[87,88].includes(id) ? "E·CNS" : shared ? (id>=20 && id<=22 ? "2공" : "1공") : buildings.get(id).number+"동";
         option(prefix+" "+buildings.get(id).floors[level].label+" 경로",
-          ()=>open(level,id,shared?"all":"network"),level===code && (centres ? !!network : id===owner || shared && groupFor(id)===group));
+          ()=>open(level,id,shared?"all":"network"),level===code && ([87,88].includes(id) ? centres && !!network : id===owner || shared && groupFor(id)===group));
       }
     } else if ([23,24,28,49,30].includes(owner) && levelsOnRoute.size>1) {
       for (const [level,id] of levelsOnRoute) {
         option(level[0]+"층 경로",()=>open(level,id,"network"),level===code);
       }
+    }
+    const here = floorRoute.filter(leg=>leg.through_plan && leg.grid===owner && leg.floor===code);
+    if (here.length && !reference) {
+      const labels = [...new Set(here.flatMap(leg=>[leg.start_label,leg.door_label,
+        leg.transfer && "계단 연결 "+(leg.transfer.startsWith("B")?"지하 "+leg.transfer.slice(1):leg.transfer.slice(0,-1))+"층",leg.end_label]).filter(Boolean))];
+      if (labels.length) controls.append(html("small",labels.join(" · ")));
     }
     controls.hidden=!controls.childElementCount;
     levels.replaceChildren();

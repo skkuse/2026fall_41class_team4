@@ -46,13 +46,12 @@ class RouteTests(unittest.TestCase):
                 self.assertTrue({93231001, 93251002, 93251003, 95162001, 95162005}
                                 <= set(connected["nodes"]))
                 self.assertTrue(all(s.start_floor == s.end_floor == "3F" for s in connected["steps"]))
-                with self.assertRaises(ValueError):
-                    find_route(db, start, target_node=end, indoor_only=True, when=CLOSED)
+                self.assertEqual(find_route(db, start, target_node=end, indoor_only=True, when=CLOSED), connected)
             for start, end in ((4650892219, 1076972722), (4661545532, 1076972662)):
                 opened = find_route(db, start, target_node=end, preference="rain", when=OPEN)
                 closed = find_route(db, start, target_node=end, preference="rain", when=CLOSED)
                 self.assertGreater(opened["indoor_m"], 100)
-                self.assertEqual(closed["indoor_m"], 0)
+                self.assertEqual(closed, opened)
 
     def test_engineering_route_uses_registered_walkway_in_both_directions(self):
         with (closing(sqlite3.connect((DATA/"skku_map.sqlite3").as_uri()+"?mode=ro", uri=True)) as source,
@@ -75,7 +74,7 @@ class RouteTests(unittest.TestCase):
             detour = find_route(db, south, target_node=rear)
             self.assertEqual(detour["indoor_m"], 0)
 
-    def test_door_connected_floor_plans_reach_registered_rooms_during_open_hours(self):
+    def test_door_connected_floor_plans_reach_registered_rooms_at_all_hours(self):
         with (closing(sqlite3.connect((DATA/"skku_map.sqlite3").as_uri()+"?mode=ro", uri=True)) as source,
               closing(sqlite3.connect(":memory:")) as db):
             source.backup(db)
@@ -96,8 +95,7 @@ class RouteTests(unittest.TestCase):
                         self.assertTrue(any(step.start_building == 49 and step.end_building == 30
                                             for step in open_route["steps"]))
                     closed = find_route(db, start, facility_id=facility, when=CLOSED)
-                    self.assertEqual(closed["indoor_m"], 0)
-                    self.assertEqual(closed["destination"]["kind"], "outdoor_approach")
+                    self.assertEqual(closed, open_route)
 
     def test_both_entrances_of_natural_science_2_are_eligible(self):
         with closing(sqlite3.connect((DATA/"skku_map.sqlite3").as_uri()+"?mode=ro", uri=True)) as db:
@@ -106,15 +104,10 @@ class RouteTests(unittest.TestCase):
                 route = find_route(db, start, building_id=24, when=OPEN)
                 self.assertEqual(route["nodes"][-1], start)
                 self.assertEqual(route["destination"]["kind"], "entrance")
-            daily = find_route(db, north, building_id=24, when=AFTER_A)
-            self.assertEqual(daily["nodes"][-1],14002081072)
-            closed = find_route(db, north, building_id=24, when=CLOSED)
-            self.assertEqual(closed["destination"]["kind"], "outdoor_approach")
-            self.assertEqual(closed["nodes"][-1],1076972721)
-            self.assertNotIn(south, closed["nodes"])
-            self.assertAlmostEqual(closed["outdoor_m"], 185.885, places=2)
+            for when in (AFTER_A,CLOSED):
+                self.assertEqual(find_route(db,north,building_id=24,when=when)["nodes"],[north])
 
-    def test_cross_building_corridor_is_bidirectional_and_has_outdoor_detour(self):
+    def test_cross_building_corridor_is_bidirectional_at_all_hours(self):
         with closing(sqlite3.connect((DATA/"skku_map.sqlite3").as_uri()+"?mode=ro", uri=True)) as db:
             south, north = 1076972648, 1076972670
             for start, end, buildings in ((south,north,(30,49)),(north,south,(49,30))):
@@ -123,10 +116,9 @@ class RouteTests(unittest.TestCase):
                 step, = route["steps"]
                 self.assertEqual((step.start_building, step.end_building), buildings)
                 closed = find_route(db, start, target_node=end, when=CLOSED)
-                self.assertEqual(closed["indoor_m"], 0)
-                self.assertGreater(closed["outdoor_m"], 200)
+                self.assertEqual(closed, route)
             future = datetime(2028, 1, 3, 12, tzinfo=KST)
-            self.assertEqual(find_route(db, south, target_node=north, when=future)["indoor_m"], 0)
+            self.assertEqual(find_route(db,south,target_node=north,when=future)["nodes"],[south,north])
 
     def test_bridge_can_connect_different_buildings_and_floors(self):
         with closing(sqlite3.connect(":memory:")) as db:

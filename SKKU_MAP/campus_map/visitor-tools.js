@@ -12,6 +12,7 @@ window.VisitorTools = (() => {
   const answerPins = L.layerGroup().addTo(map);
   map.createPane("walking-route").style.zIndex = "480";
   let request, routeRequest, routeBounds, routeVersion = 0, tourIndex = 0;
+  let routeDestination = {};
   let previousAIQuestion = "";
   let previousRecommendationIds = [];
   let mealRequest, mealFilterKey;
@@ -148,21 +149,26 @@ window.VisitorTools = (() => {
       const result = preview || await api("route", {mode:"named", origin_building_id:origin.id,
         kind:"building", id:destination.id, preference, ...entrances}, controller.signal);
       if (version !== routeVersion) return;
+      const options = entrances;
+      if (options.destination_room || options.destination_floor && !options.destination_entrance_id) {
+        routeDestination = {through_plan:true, destination_room:options.destination_room,
+          destination_floor:options.destination_floor};
+      }
       showRoute(result);
       const sections = [origin.name + " → " + destination.name, "약 " + result.minutes + "분"];
-      if (result.diagram_only) sections[1]="도면 기준 예상 동선";
+      if (result.through_plan) sections[1]="도면 기준 예상 동선";
+      else if (result.map_estimated) sections[1]="도면 기준 예상 동선";
       else if (result.indoor_distance_m) sections.push("실내 " + formatDistance(result.indoor_distance_m));
       if (result.outdoor_distance_m) sections.push("실외 " + formatDistance(result.outdoor_distance_m));
-      if (preference === "rain" && !result.indoor_distance_m && result.outdoor_distance_m) {
+      if (!result.through_plan && preference === "rain" && !result.indoor_distance_m && result.outdoor_distance_m) {
         sections.push("이 경로에 이용할 수 있는 등록 실내 구간이 없습니다");
       }
-      if (result.reference_only) sections.unshift("현재 개방 시간 외 · 참고 경로");
       $("answer-text").textContent = sections.join(" · ");
       const departure = result.origin?.access_point;
       const arrival = (["entrance", "indoor_segment"].includes(result.access_point?.kind) ||
         (destination.number === "48" && result.access_point?.kind === "outdoor_approach")) ? result.access_point?.name : "";
       $("answer-details").replaceChildren(...[
-        departure && "출발 · " + departure, arrival && "도착 · " + arrival, guideText, !guideText?.includes(result.approach_note) && result.approach_note,
+        departure && "출발 · " + departure, ...(!guideText ? result.transitions || [] : []), arrival && "도착 · " + arrival, guideText, !guideText?.includes(result.approach_note) && result.approach_note,
       ].filter(Boolean).map(text => html("li", text)));
     } catch (error) {
       if (version === routeVersion) $("route-status").textContent = error.message;
@@ -562,9 +568,9 @@ window.VisitorTools = (() => {
             const guideText = result.answer.route_note || (result.analysis.source === "campus-indoor-guide" ? result.answer.text : "");
             const entrances = {origin_entrance_id:route.origin_entrance_id, destination_entrance_id:route.destination_entrance_id,
               indoor_segment:route.indoor_segment, ...route.floor_options};
-            if (!route.preview?.reference_only) $("answer-places").prepend(...namedRouteControls({origins, destinations, preference:route.preference, guideText, entrances}));
+            $("answer-places").prepend(...namedRouteControls({origins, destinations, preference:route.preference, guideText, entrances}));
             if (route.preview && origins.length === 1 && destinations.length === 1) {
-              showNamedRoute(origins[0], destinations[0], route.preference, route.preview, guideText);
+              showNamedRoute(origins[0], destinations[0], route.preference, route.preview, guideText, entrances);
             }
           }
         }
@@ -597,6 +603,7 @@ window.VisitorTools = (() => {
   }
 
   function stopRoute() {
+    routeDestination = {};
     routeVersion++;
     routeRequest?.abort();
     routeRequest = null;
@@ -694,44 +701,81 @@ window.VisitorTools = (() => {
 
   function showRoute(result) {
     const pairs = {outdoor:[],indoor:[]};
-    for (const edge of result.diagram_only ? [] : result.edges) {
+    let previousKind;
+    for (const edge of result.edges) {
       const kind = edge.kind === "outdoor" ? "outdoor" : "indoor";
-      pairs[kind].push(edge.coordinates);
+      if (!edge.coordinates?.length) continue;
+      // Preserve the dash phase through short adjoining corridor segments.
+      if (kind===previousKind) pairs[kind].at(-1).push(...edge.coordinates.slice(1));
+      else pairs[kind].push([...edge.coordinates]);
+      previousKind=kind;
     }
     for (const [kind, lines] of Object.entries(pairs)) {
       if (!lines.length) continue;
-      const options = {pane:"walking-route",interactive:false,dashArray:kind === "indoor" ? "7 5" : null};
+      const options = {pane:"walking-route",interactive:false,dashArray:kind === "indoor" ? "7 6" : null};
       L.polyline(lines, {...options,className:"route-casing",weight:8}).addTo(routeLayer);
       L.polyline(lines, {...options,className:"route-" + kind,weight:5}).addTo(routeLayer);
     }
-    const samePoint = L.latLng(result.start_point).equals(result.end_point);
-    const endpoints = samePoint ? [[result.end_point, "현재 안내 지점", "top", "finish"]] :
-      [[result.start_point, "출발", "left", "start"], [result.end_point, "도착", "right", "finish"]];
-    for (const [position, label, direction, kind] of result.diagram_only ? [] : endpoints) {
-      L.circleMarker(position,{pane:"walking-route",radius:6,fillOpacity:1,weight:2,interactive:false,
-        className:"route-endpoint route-" + kind})
-        .bindTooltip(label,{permanent:true,direction,offset:[direction === "left" ? -8 : 8,0],className:"route-pin"})
+    const stairs = new Map();
+    for (const edge of result.edges) {
+      if (edge.kind !== "stairs" || !edge.coordinates?.length) continue;
+      const point = edge.coordinates[0];
+      const key = point.map(v=>v.toFixed(4)).join("/");
+      if (!stairs.has(key)) stairs.set(key,{point,from:edge.start_floor});
+      stairs.get(key).to = edge.end_floor;
+    }
+    for (const {point,from,to} of stairs.values()) {
+      L.circleMarker(point,{pane:"walking-route",radius:5,fillOpacity:1,weight:2,
+        color:"var(--route-casing)",fillColor:"var(--route-indoor)"})
+        .bindTooltip("계단 "+from+" → "+to,{direction:"top",className:"route-pin"})
         .addTo(routeLayer);
     }
+    const samePoint = L.latLng(result.start_point).equals(result.end_point);
+    const floorText = level => level ? " " + (level.startsWith("B") ? "지하"+level.slice(1) : level.slice(0,-1)) + "층" : "";
+    const startLabel = "출발" + floorText(result.edges[0]?.start_floor);
+    const endLabel = "도착" + floorText(result.edges.at(-1)?.end_floor);
+    const endpoints = samePoint ? [[result.end_point, result.indoor_steps?.length ? startLabel+" → "+endLabel : "현재 안내 지점", "top", "finish"]] :
+      [[result.start_point, startLabel, result.start_point[1] <= result.end_point[1] ? "left" : "right", "start"],
+       [result.end_point, endLabel, result.start_point[1] <= result.end_point[1] ? "right" : "left", "finish"]];
     routeBounds = L.latLngBounds([result.start_point, result.end_point, ...result.edges.flatMap(edge => edge.coordinates)]);
     $("place-detail").classList.add("showing-route");
     if (mobileSheetQuery.matches && mobileSheetLevel === 2) setMobileSheet(1);
-    const routeLabel = result.reference_only ? "개방 시간 외 · 참고 경로" : result.route_scope === "indoor_segment" ? "실내 연결 구간" :
+    frameRoute(routeBounds);
+    for (const [position, label, fallback, kind] of endpoints) {
+      const point=map.latLngToContainerPoint(position);
+      const lines=result.edges.flatMap(edge=>edge.coordinates);
+      const near=(kind==="start" ? lines : lines.reverse()).map(p=>map.latLngToContainerPoint(p))
+        .find(p=>p.distanceTo(point)>12);
+      let direction=fallback;
+      if (!samePoint && near && Math.abs(near.x-point.x)>7) direction=near.x>point.x?"left":"right";
+      if (point.x<76) direction="right";
+      if (point.x>map.getSize().x-76) direction="left";
+      if (near && Math.abs(near.y-point.y)<18 && ((near.x>point.x)===(direction==="right")))
+        direction=point.y>100?"top":"bottom";
+      L.circleMarker(position,{pane:"walking-route",radius:6,fillOpacity:1,weight:2,interactive:false,
+        className:"route-endpoint route-" + kind})
+        .bindTooltip(label,{permanent:true,direction,offset:[direction==="left" ? -8 : direction==="right" ? 8 : 0,direction==="top" ? -7 : direction==="bottom" ? 7 : 0],className:"route-pin"})
+        .addTo(routeLayer);
+    }
+    const routeLabel = result.route_scope === "indoor_segment" ? "실내 연결 구간" :
       result.preference === "rain" ? "우천 경로" : "최단 경로";
     $("route-status").textContent = result.edges.length
       ? "약 " + result.minutes + "분 · " + formatDistance(result.distance) + " · " + routeLabel
       : result.origin ? "출발지와 목적지가 같은 안내 지점입니다." : "현재 위치가 목적지의 안내 지점과 가깝습니다.";
-    if (result.diagram_only) $("route-status").textContent =
-      (result.reference_only ? "개방 시간 외 · 참고용 · " : "")+"실내 경로 도면에서 이동 구간 확인";
+    if (result.map_estimated) $("route-status").textContent = result.outdoor_distance_m
+      ? "실내 점선 · 실외 실선" : "실내 예상 경로 · 점선";
     const breakdown = [];
+    if (stairs.size) breakdown.push("계단 "+stairs.size+"곳");
     if (result.weather === "unavailable") breakdown.push("날씨 확인 불가");
     if (result.outdoor_distance_m) breakdown.push("실외 " + formatDistance(result.outdoor_distance_m));
-    if (!result.diagram_only && result.indoor_distance_m) breakdown.push("실내 " + formatDistance(result.indoor_distance_m));
+    if (result.indoor_distance_m) breakdown.push("실내 " + formatDistance(result.indoor_distance_m));
     if (result.gps?.snap_distance_m >= 15) breakdown.push("보행 시작점까지 약 " + formatDistance(result.gps.snap_distance_m));
     $("route-breakdown").textContent = breakdown.join(" · ");
-    $("route-overview").hidden = !!result.diagram_only;
+    $("route-overview").hidden = false;
     setFloorRoute(result.floor_geometry || []);
-    if (!state.selected?.room && result.access_point?.floor) {
+    const first = floorRoute.find(s=>s.through_plan && buildings.get(s.grid)?.floors[s.floor]);
+    if (first) showFloor(buildings.get(first.grid),first.floor,"",document.createElement("div"));
+    if (!first && !state.selected?.room && result.access_point?.floor) {
       const floor = [...$("detail-floor-levels").children].find(button => button.dataset.floor === result.access_point.floor);
       if (floor && (floor.getAttribute("aria-pressed") === "false" || floorRoute.some(leg=>leg.grid))) floor.click();
     }
@@ -749,11 +793,11 @@ window.VisitorTools = (() => {
         const floorLocation = (building, floor) => [buildings.get(building)?.number, floor].filter(Boolean).join("동 ");
         const floors = [...new Set([floorLocation(step.start_building, step.start_floor),
           floorLocation(step.end_building, step.end_floor)].filter(Boolean))].join(" → ");
-        const entry = step.enter_via && step.enter_via + "으로 입장";
-        description = [entry,step.name || "실내 통로",floors,!result.diagram_only && formatDistance(step.distance_m ?? step.distance)].filter(Boolean).join(" · ");
+        const entry = step.enter_via && step.enter_via + " 진입";
+        description = [entry,step.name || "실내 통로",floors,step.distance_m != null && formatDistance(step.distance_m)].filter(Boolean).join(" · ");
       }
       const item = html("li");
-      if (result.diagram_only || !step.coordinates?.length) return html("li",description);
+      if (!step.coordinates?.length) return html("li",description);
       const button = html("button",description,"route-step");
       button.type = "button";
       button.setAttribute("aria-pressed","false");
@@ -770,6 +814,7 @@ window.VisitorTools = (() => {
     });
     const end = result.access_point;
     const arrival = {outdoor_approach:"목적지 인근 보행로 도착",entrance:"출입구 도착",facility:"목적지 도착"}[end?.kind];
+    if (result.through_plan && end?.kind==="indoor_segment") steps.push(html("li",end.name+" 도착"));
     if (result.approach_note) steps.push(html("li",result.approach_note));
     if (arrival) steps.push(html("li", [arrival,end.name].filter(Boolean).join(" · ")));
     if (state.selected?.room && end?.kind !== "facility") {
@@ -847,7 +892,7 @@ window.VisitorTools = (() => {
       const id = Number.isInteger(place.id) ? place.id : place.building;
       const kind = Number.isInteger(place.id) ? place.kind : "building";
       const result = await api("route",{kind,id,mode:"gps",consent:true,latitude:coords.latitude,longitude:coords.longitude,
-        accuracy:coords.accuracy,preference:"auto"},AbortSignal.any([controller.signal, deadline]));
+        accuracy:coords.accuracy,preference:"auto",...routeDestination},AbortSignal.any([controller.signal, deadline]));
       if (version === routeVersion) showRoute(result);
     } catch (error) {
       if (version === routeVersion) {

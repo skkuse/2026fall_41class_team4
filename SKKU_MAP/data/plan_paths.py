@@ -2,7 +2,7 @@
 
 Only join stair landings with the same key on consecutive surveyed storeys.
 The diagrams have different scales. Weights are for ranking, never GPS or
-measured walking distances. Keep this graph separate from street routing.
+measured walking distances. Only join it to street routing at checked doors.
 """
 from collections import defaultdict
 import json

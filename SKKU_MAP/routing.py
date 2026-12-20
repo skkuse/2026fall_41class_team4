@@ -4,7 +4,6 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from heapq import heappop, heappush
-import json
 
 
 KST = timezone(timedelta(hours=9))
@@ -52,16 +51,9 @@ def outdoor_approach(conn, building, node, closed):
 
 
 def entrance_state(conn, when=None):
-    when = (when or datetime.now(KST)).astimezone(KST)
-    schedules = {key: json.loads(value) for key, value in conn.execute("""
-        SELECT key,value FROM dataset WHERE key IN (
-            SELECT schedule_key FROM building_entrances UNION SELECT schedule_key FROM indoor_passages
-        )""")}
-
+    # Routing ignores opening calendars. Explicit closures remain exclusions.
     def is_open(status, key):
-        if status not in {"open", "public", "scheduled"}:
-            return False
-        return key is None or schedule_allows(schedules[key], when)
+        return status in {"open", "public", "scheduled"}
 
     doors = conn.execute("SELECT id,building_id,node_id,name,access_status,schedule_key,floor FROM building_entrances")
     usable_doors = defaultdict(dict)
@@ -77,18 +69,14 @@ def entrance_state(conn, when=None):
 
 def find_route(conn, start_node, *, building_id=None, facility_id=None, target_node=None,
                preference="shortest", when=None, indoor_only=False, splits=None, plan=None, entrance_floor=None):
-    """Choose a reachable entrance or indoor destination on a dated traversal."""
+    """Choose a reachable entrance or indoor destination regardless of opening hours."""
     if sum(value is not None for value in (building_id, facility_id, target_node)) != 1:
         raise ValueError("Specify one destination")
     if preference not in {"shortest", "rain"}:
         raise ValueError("Choose shortest or rain")
-    when = when or datetime.now(KST)
-    if when.utcoffset() is None:
-        raise ValueError("Provide a timezone-aware time")
-    when = when.astimezone(KST)
     splits = splits or {}
-    if plan and not indoor_only:
-        raise ValueError("Plan nodes are indoor only")
+    if plan and not indoor_only and not plan.get("door_links"):
+        raise ValueError("Plan nodes require checked doors")
     # Plan vertices are scoped to this search. No synthetic map coordinates.
     def known(n):
         return n in splits or (plan and str(n) in plan["points"])
@@ -138,6 +126,12 @@ def find_route(conn, start_node, *, building_id=None, facility_id=None, target_n
         indoor_pairs = {frozenset(row[:2]) for row in passages}
         for a, b, distance in outdoor_edges(conn, indoor_pairs):
             join(Step(a, b, distance, "outdoor"))
+    if plan and plan.get("door_links"):
+        # At the requested buildings, do not bypass the floor plan via a
+        # legacy path with no corresponding diagram coordinates.
+        passages = [row for row in passages if
+                    not plan["door_links"].intersection((row[5],row[7])) or
+                    all(str(n) in plan["points"] for n in row[:2])]
     if plan:
         passages.extend(plan["edges"])
     for row in passages:

@@ -14,6 +14,51 @@ class VisitorTests(unittest.TestCase):
         self.enterContext(patch("visitor_service.review_search_answer", return_value=[]))
 
     @patch("routing.datetime", wraps=datetime)
+    def test_route_between_floor_plans_and_walkways(self, clock):
+        clock.now.return_value = datetime(2026,12,4,12,tzinfo=KST)
+        with closing(open_database()) as db, patch("visitor_service.ai_status",return_value={"available":True}), patch(
+                "visitor_service.interpret_question",side_effect=OSError):
+            for ai in (False, True):
+                for a,b,u,v in (("03101호","480102호",15,27),("31214호","480102호",23,27),
+                                ("학관 3층","디도 2층",15,27),("CNS센터 2층","21동 2층",87,48)):
+                    paths = []
+                    for x,y,start,end in [(a,b,u,v),(b,a,v,u)]:
+                        answer = search(db,{"q":x+"에서 "+y+"까지","use_ai":ai})["answer"]
+                        r = answer["named_route"]["preview"]
+                        self.assertTrue(r["through_plan"])
+                        self.assertGreater(r["outdoor_distance_m"],0)
+                        self.assertIsNone(r["distance"])
+                        self.assertIsNone(r["minutes"])
+                        self.assertEqual(r["floor_geometry"][0]["grid"],start)
+                        self.assertEqual(r["floor_geometry"][-1]["grid"],end)
+                        self.assertTrue(all(len(edge["coordinates"])==2 for edge in r["edges"]))
+                        self.assertEqual(r["edges"][0]["coordinates"][0],r["start_point"])
+                        self.assertEqual(r["edges"][-1]["coordinates"][-1],r["end_point"])
+                        self.assertTrue(all(a["coordinates"][-1]==b["coordinates"][0] for a,b in zip(r["edges"],r["edges"][1:])))
+                        self.assertIn("나가기",r["transitions"][0])
+                        self.assertIn("들어가기",r["transitions"][-1])
+                        paths.append(r["outdoor_distance_m"])
+                    self.assertAlmostEqual(*paths)
+            self.assertNotIn("named_route",search(db,{"q":"북문에서 CNS센터 7층까지"})["answer"])
+            self.assertNotIn("named_route",search(db,{"q":"북문에서 22999호까지"})["answer"])
+            clock.now.return_value=datetime(2026,12,6,12,tzinfo=KST)
+            r=search(db,{"q":"북문에서 22312호까지"})["answer"]["named_route"]["preview"]
+            self.assertNotIn("reference_only",r)
+            self.assertEqual(r["floor_geometry"][-1]["floor"],"3F")
+
+    def test_route_gps_to_floor_room(self):
+        with closing(open_database()) as db:
+            target = db.execute("SELECT id FROM facilities WHERE room='22312'").fetchone()[0]
+            request = dict(mode="gps", consent=True, accuracy=15, latitude=37.2935, longitude=126.9745,
+                           kind="facility",id=target,preference="shortest")
+            r = route(db,request,when=datetime(2026,12,4,12,tzinfo=KST))
+            self.assertIn("22312",r["access_point"]["name"])
+            self.assertEqual(r["floor_geometry"][-1]["floor"],"3F")
+            self.assertEqual(route(db,request,when=datetime(2026,12,6,12,tzinfo=KST))["node_ids"],r["node_ids"])
+            with self.assertRaises(ValueError):
+                route(db,dict(request,consent=False))
+
+    @patch("routing.datetime", wraps=datetime)
     def test_plan_route_buildings_and_missing_links(self, clock):
         clock.now.return_value = datetime(2026,12,4,12,tzinfo=KST)
         with closing(open_database()) as db, patch("visitor_service.ai_status",return_value={"available":True}), patch(
@@ -28,7 +73,9 @@ class VisitorTests(unittest.TestCase):
             for text,first,last in cases:
                 for ai in (False,True):
                     preview=search(db,{"q":text,"use_ai":ai})["answer"]["named_route"]["preview"]
-                    self.assertTrue(preview["diagram_only"])
+                    self.assertFalse(preview["diagram_only"])
+                    self.assertTrue(preview["map_estimated"])
+                    self.assertTrue(all(len(edge["coordinates"])==2 for edge in preview["edges"]))
                     self.assertIsNone(preview["distance"])
                     self.assertEqual(preview["outdoor_distance_m"],0)
                     self.assertEqual(preview["floor_geometry"][0]["floor"],first)
@@ -41,10 +88,9 @@ class VisitorTests(unittest.TestCase):
             for text in ("E센터 2층에서 CNS센터 7층","E센터 지하1층에서 CNS센터 지하1층","CNS센터 2층에서 7층","CNS 3층에서 5층","의학관 1층에서 2층","400221호에서 400202호"):
                 self.assertNotIn("named_route", search(db,{"q":text})["answer"])
             clock.now.return_value=datetime(2026,12,6,12,tzinfo=KST)
-            self.assertTrue(search(db,{"q":cases[0][0]})["answer"]["named_route"]["preview"]["reference_only"])
-            with self.assertRaises(ValueError):
-                route(db,dict(kind="building",mode="named",origin_building_id=15,id=15,
-                              origin_floor="1F",destination_floor="3F",indoor_segment=True))
+            self.assertNotIn("reference_only",search(db,{"q":cases[0][0]})["answer"]["named_route"]["preview"])
+            self.assertTrue(route(db,dict(kind="building",mode="named",origin_building_id=15,id=15,
+                                          origin_floor="1F",destination_floor="3F",indoor_segment=True))["floor_geometry"])
 
     @patch("routing.datetime", wraps=datetime)
     def test_science_indoor_route_levels(self, clock):
@@ -83,11 +129,10 @@ class VisitorTests(unittest.TestCase):
             for q in ("51202호에서 61357호까지","31동 3층 31214호에서 62동까지"):
                 self.assertNotIn("named_route",search(db,{"q":q})["answer"])
             clock.now.return_value = datetime(2026,12,6,12,tzinfo=KST)
-            with self.assertRaises(ValueError):
-                route(db,req)
+            self.assertEqual(route(db,req)["outdoor_distance_m"],0)
             answer = search(db,{"q":"31동 2층에서 62동 2층까지"})["answer"]
-            self.assertTrue(answer["named_route"]["preview"]["reference_only"])
-            self.assertIn("개방 시간 외",answer["text"])
+            self.assertNotIn("reference_only",answer["named_route"]["preview"])
+            self.assertNotIn("개방 시간 외",answer["text"])
 
     def test_named_walking_route_uses_a_registered_approach_without_gps(self):
         with closing(open_database()) as db:
@@ -277,7 +322,7 @@ class VisitorTests(unittest.TestCase):
             self.assertIn("27동 북동쪽 출입구",search(db,{"q":"27동 1층 출입구"})["answer"]["text"])
             clock.now.return_value = datetime(2026,12,6,12,tzinfo=KST)
             closed = search(db,{"q":"디도에서 32동 동쪽 출입구까지"})["answer"]
-            self.assertNotIn("preview",closed["named_route"])
+            self.assertEqual(closed["named_route"]["preview"]["node_ids"][-1],98132003)
 
     def test_first_floor_entrance_both_directions(self):
         with closing(open_database()) as db:
@@ -293,9 +338,9 @@ class VisitorTests(unittest.TestCase):
                     self.assertAlmostEqual(a["distance"], b["distance"])
             req = dict(mode="named",kind="building",origin_building_id=81,id=24)
             sunday = datetime(2026,12,6,12,tzinfo=KST)
-            self.assertEqual(route(db,req,when=sunday)["node_ids"][-1],14002081072)
-            with self.assertRaises(ValueError):
-                route(db,dict(req,destination_entrance_id=96132002),when=sunday)
+            self.assertEqual(route(db,req,when=sunday)["node_ids"],route(db,req,when=when)["node_ids"])
+            specified = dict(req,destination_entrance_id=96132002)
+            self.assertEqual(route(db,specified,when=sunday)["node_ids"],route(db,specified,when=when)["node_ids"])
             for q, expected in [("E센터 1층 출입구에서 CNS센터 1층 출입구까지",14001993709),
                                 ("디도에서 26동 1층 출입구까지",4658244020)]:
                 self.assertEqual(search(db,{"q":q})["answer"]["named_route"]["preview"]["node_ids"][-1],expected)
