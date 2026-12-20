@@ -17,7 +17,7 @@ LIBRARY_ENTRANCE_GUIDE = (
     "삼성학술정보관(디도) 48동은 1층 정문·후문과 지하 1층 열람실 A/B 게이트를 이용합니다. "
     "후문 추가 개방은 학술정보관이 지정한 시험 기간에 적용되며, 일반 야간·공휴일에는 지하 1층 A/B 게이트 안내를 확인하세요. "
     "도서관 게이트에서는 모바일 학생증 또는 출입증을 사용합니다. "
-    "현재 지도 경로는 건물 외부 보행 접근점까지만 안내합니다."
+    "지도는 1층 북쪽·남쪽 출입구까지 안내합니다. 보행로와 문 사이 구간은 추정이며 개방 여부는 현장에서 확인하세요."
 )
 LIBRARY_APPROACH = "삼성학술정보관 주변 보행 접근점 (출입문 위치 미확정)"
 SCIENCE_BUILDINGS = frozenset({"31", "32", "51", "61", "62"})
@@ -43,7 +43,7 @@ def engineering_bridge(origin_wings, destination_wings):
     return ""
 
 
-def passage_guide(origin, destination):
+def passage_guide(origin, destination, level=None):
     """Return the ordered wings, floor sequence, and its supporting evidence."""
     pair = {origin, destination}
     for wings, floor in ((('21', '22', '23'), 3), (('25', '26', '27'), 2)):
@@ -63,19 +63,19 @@ def passage_guide(origin, destination):
 
     if len(pair) != 2 or not pair <= SCIENCE_BUILDINGS:
         return None
-    if pair == {'61', '62'}:
-        return (origin, destination), (f"{origin}동 1층 → {destination}동 1층 연결 복도가 등록되어 있습니다. "
-                                       "학교 공개 출입 시간표를 적용합니다."), SCIENCE_ENTRANCE_SOURCES
-    if pair == {'31', '32'}:
-        return (origin, destination), (f"{origin}동 3층 → {destination}동 3층 연결 복도가 있습니다. "
-                                       "32동 32311호와 31동 31316호 앞을 잇고 연결부에 계단이 있습니다."), ()
-    if "51" in pair and pair & {"61", "62"}:
-        sequence = (("51", "61", "62") if "62" in pair else ("51", "61"))
-        if origin != "51":
-            sequence = sequence[::-1]
-        steps = " → ".join(f"{wing}동 3층" for wing in sequence)
-        return (origin, destination), f"{steps} 연결 복도가 있습니다. 일부 연결부에는 계단이 있습니다.", ()
-    return (origin, destination), (
-        "31·32동 3층과 51·61·62동 3층은 각각 실내로 이어집니다. "
-        "두 구역 사이는 등록된 실외 보행로를 이용하며, 31·32·51동 1층 복도는 시간표에 따라 경로에 포함할 수 있습니다."
-    ), SCIENCE_ENTRANCE_SOURCES
+    chain = ("31", "32", "51", "61", "62")
+    if chain.index(origin) > chain.index(destination):
+        chain = chain[::-1]
+    sequence = chain[chain.index(origin):chain.index(destination)+1]
+    biotech = pair == {"61", "62"}
+    available = (1, 2, 3) if biotech else (2, 3)
+    if level is not None and level not in available:
+        return (origin, destination), "해당 층에서 이어지는 실내 통로는 확인되지 않았습니다. " + (
+            "1·2·3층 연결도를 확인하세요." if biotech else "2·3층 연결도를 확인하세요."), ()
+    floor = level or (1 if biotech else 3)
+    steps = " → ".join(f"{wing}동 {floor}층" for wing in sequence)
+    detail = ("1·2·3층 모두 사선 복도가 이어집니다." if biotech else
+              "2층과 3층에 연결 통로가 있습니다. 일부 연결부에는 계단이 있습니다.")
+    if {"32","51"} <= set(sequence):
+        detail += " 32동과 51동 사이는 " + ("32215호와 51207호" if floor==2 else "32316호와 51308호") + " 쪽 연결부를 이용하세요."
+    return (origin, destination), f"{steps}. {detail}", SCIENCE_ENTRANCE_SOURCES if biotech and floor==1 else ()

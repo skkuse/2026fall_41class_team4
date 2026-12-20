@@ -61,7 +61,7 @@ def install(conn):
                     distance=excluded.distance,evidence=excluded.evidence,verified_on=excluded.verified_on,
                     schedule_key=excluded.schedule_key""",
                          (identifier, name, start, end, a[0], b[0], a[1], b[1], kind,
-                          length, network["evidence"], data["surveyed_on"], network.get("schedule_key")))
+                          length, network["evidence"], network.get("verified_on", data["surveyed_on"]), network.get("schedule_key")))
         for identifier, node, outside in network.get("entrances", []):
             campus_point = conn.execute("SELECT latitude,longitude FROM nodes WHERE id=?", (outside,)).fetchone()
             if not campus_point:
@@ -91,6 +91,13 @@ def install(conn):
     geometry = [entry for entry in (json.loads(registered[0]) if registered else [])
                 if frozenset(entry["nodes"]) not in pairs]
     conn.execute("INSERT OR REPLACE INTO dataset VALUES (?,?)", (FLOOR_GEOMETRY, json.dumps(geometry + drawings)))
+
+    if __package__:
+        from . import science_paths, plan_paths
+    else:
+        import science_paths, plan_paths
+    science_paths.install(conn, building_ids)
+    plan_paths.install(conn, building_ids)
 
 
 def segment_endpoints(data, origin, destination):

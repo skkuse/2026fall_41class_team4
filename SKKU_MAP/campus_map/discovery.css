@@ -214,6 +214,10 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
 #floor-dialog .floor-viewport { max-height: 56dvh; overflow: auto; border: 1px solid var(--line); border-radius: 7px; }
 #floor-dialog #detail-floor-vector { width: var(--floor-zoom, 100%); border: 0; border-radius: 0; }
 #floor-dialog #detail-floor-vector > svg { max-height: 54dvh; }
+#detail-floor-vector > svg[data-wing="26"] { max-height: 44dvh; }
+#floor-dialog .floor-viewport:has(svg[data-wing="26"]) { max-height: 70dvh; }
+#floor-dialog .floor-viewport:not([data-zoomed]) #detail-floor-vector > svg[data-wing="26"] { max-height: 69dvh; }
+#floor-dialog #detail-floor-vector [data-feature] > [data-fitted] { visibility: visible; }
 #floor-dialog [data-zoomed] #detail-floor-vector > svg { height: auto; max-height: none; }
 #floor-dialog .floor-dialog-rooms { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 6px 8px; align-items: center; }
 #floor-room-results { grid-column: 1/-1; padding: 0; margin: 0; list-style: none; max-height: 130px; overflow: auto; }

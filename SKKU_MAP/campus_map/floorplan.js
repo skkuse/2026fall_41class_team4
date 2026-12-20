@@ -3,7 +3,7 @@
 const FloorPlan = (() => {
   const ns = "http://www.w3.org/2000/svg";
   const verticalScale = 1013 / 1350;
-  const colors = {entry: "#98541d", stairs: "#45556f"};
+  const colors = {entry: "#006765", stairs: "#45556f"};
   const points = coordinates => coordinates.map(pair => pair.join(",")).join(" ");
   const svgElement = (name, attrs = {}, label) => {
     const node = document.createElementNS(ns, name);
@@ -25,7 +25,34 @@ const FloorPlan = (() => {
     return [left, top * verticalScale, right - left, (bottom - top) * verticalScale];
   }
 
+  // Both wings use the same sign coordinates, even when only one is visible.
+  function centrePlan(building, floor, photo, both=false) {
+    const pair=window.visitorFloorPlans?.[[87,floor,photo].join("/")]?.centres;
+    if (!pair || ![87,88].includes(building)) return null;
+    const ids=both ? [88,87] : [building];
+    const lo=ids.includes(88)? 36 : 620, hi=ids.includes(87)? 1250 : 715;
+
+    const frame={width:hi-lo,height:540,dx:-lo,dy:-100,turn:90,scale:1,links:[]};
+    const plan={frame,size:[1280,640],outline:[],features:[],centerlines:[],corridors:[],
+      wallLines:[],openings:[],cores:[],tags:[],partitions:[],exterior:[],centre:true,portals:[]};
+    for(const owner of ids) {
+      const wing=owner===88?"36":"37", panel=pair[wing];
+      for(const field of ["outline","centerlines","cores","wallLines","openings"]) plan[field].push(...panel[field]);
+      plan.features.push(...panel.features.map(item=>({...item,owner,wing,level:floor})));
+      plan.tags.push([owner===88?255:952,139,owner===88?"E센터 36동":"CNS센터 37동"]);
+    }
+    if (!floor.startsWith("B")) {
+      plan.portals=["1F","2F"].includes(floor)?[[650,255],[650,385]]:[[650,343]];
+    }
+    return {building,floor,photo,schematic:plan,features:plan.features,
+      gridRoutes:ids.map(id=>({layout:{floor,building:id},move:xy=>xy}))};
+  }
+
   function resolve(building, floor, photo, visitor = false) {
+    if (visitor && (building===87 || building===88)) {
+      const plan=centrePlan(building,floor,photo);
+      if (plan) return plan;
+    }
     const key = [building, floor, photo].join("/");
     const authored = window.campusPlans.layouts.find(item =>
       item.building === building && item.floor === floor && item.photo === photo);
@@ -43,16 +70,46 @@ const FloorPlan = (() => {
     const verified = window.entranceEvidence?.[photo]?.[building];
     const annotated = withAreas.map(item => verified?.[item.id]
       ? {...item, entranceEvidence: verified[item.id]} : item);
-    const schematic = visitor && window.visitorFloorPlans?.[key];
+    let schematic = visitor && window.visitorFloorPlans?.[key];
+    if (building===27 && schematic?.frame) {
+      // Reverse the library sign's small camera roll, retaining its curved facade.
+      const [a,b]=schematic.matrix;
+      schematic={...schematic,frame:{...schematic.frame,level:-Math.atan2(b,a)*180/Math.PI}};
+    }
     const projection = window.planProjection?.[key] || window.planProjection?.[photo];
     if (!schematic || !projection) return {...layout, features: annotated, projection: legacyProjection, reviewed};
 
+    if (schematic.surveyed) {
+      const routePoint = schematic.routePoints && (xy => schematic.routePoints[xy.join(",")]);
+      return {...layout, schematic, projection, routePoint,
+        features: [...schematic.features, ...schematic.surveyed]};
+    }
+    if (schematic.stack) return {...layout,schematic,projection,features:schematic.features};
     const improvements = new Map(schematic.features.map(feature => [feature.id, feature]));
-    const otherFeatures = annotated.filter(item => !improvements.has(item.id) && item.kind !== "corridor").map(item => ({
+    const otherFeatures = annotated.filter(item => !improvements.has(item.id) && item.kind !== "corridor" &&
+      !(item.id==="21314" && improvements.has("21314A") && improvements.has("21314B"))).map(item => ({
       ...item, point: schematicPoint(schematic, project(item.point, projection.matrix)),
       shape: item.kind === "room" ? null : schematic.service_shapes?.[item.id] ?? item.shape?.map(pair => schematicPoint(schematic, project(pair, projection.matrix)))
     }));
-    return {...layout, schematic, projection, features: [...schematic.features, ...otherFeatures]};
+    if (floor==="1F" && schematic.interior && (building===15 || building===27)) {
+      const entries = building===15
+        ? [[1,"학생회관 남쪽 출입구"],[0,"학생회관 남측 안쪽 문"],[12,"학생회관 중앙 출입구"],[26,"학생회관 북쪽 출입구"]]
+        : [[1,"삼성학술정보관 북쪽 출입구"],[4,"삼성학술정보관 남쪽 출입구"]];
+      entries.forEach(([index,name],i)=>{
+        const [a,b]=schematic.interior.doors[index];
+        const id="entry-"+(i+1);
+        const item=otherFeatures.find(f=>f.id===id) || {id,kind:"entry"};
+        Object.assign(item,{name,point:[(a[0]+b[0])/2,(a[1]+b[1])/2],shape:null,entranceEvidence:"피난계획도"});
+        if (!otherFeatures.includes(item)) otherFeatures.push(item);
+      });
+    }
+    const full = {...layout, schematic, projection, features: [...schematic.features, ...otherFeatures]};
+    if (!schematic.single) return full;
+    const [left,top,right,bottom] = schematic.single.bounds;
+    const inside = ({point:[x,y]}) => x>=left && x<=right && y>=top && y<=bottom;
+    const wingFeatures = full.features.filter(inside);
+    return {...full, full, features:wingFeatures, schematic:{...schematic, ...schematic.single,
+      features:schematic.features.filter(inside), partitions:[]}};
   }
 
   function size(layout) {
@@ -127,11 +184,13 @@ const FloorPlan = (() => {
 
   // Use the middle wing's calibrated coordinates for all three crops of the same photograph.
   function linked(wings) {
+    // Joint plans need the original shared perimeter and corridor geometry.
+    wings = wings.map(w => w?.full || w);
     if (wings.length !== 3 || !wings[1] || wings.some(w => !w?.schematic || w.photo !== wings[1].photo ||
         w.floor !== wings[1].floor || w.schematic.bend)) return null;
     const base = wings[1], first = base.building === 18;
-    const outline = [], corridors = [], centerlines = [], exterior = [], features = [], insets = [];
-    const tags = [], rests = [];
+    const outline = [], corridors = [], centerlines = [], exterior = [], features = [];
+    const tags = [], rests = [], openings = [], wallLines = [];
     const projectBase = xy => schematicPoint(base.schematic, project(xy, base.projection.matrix));
     const transforms = wings.map(w => {
       const [a,b,c,d,e,f] = w.schematic.matrix;
@@ -140,6 +199,38 @@ const FloorPlan = (() => {
         return projectBase(project([(d*u-c*v)/det,(a*v-b*u)/det], w.projection.inverse));
       };
     });
+    if (first) {
+      // Inverse photo projection reintroduces camera skew. Use only its scale
+      // and anchor, with axes parallel to the already rectified 22 wing.
+      const middle = base.schematic.centerlines[0];
+      const separate = base.floor === "1F";
+      for (const i of [0,2]) {
+        const wing=wings[i].schematic, projectWing=transforms[i];
+        const [w,h]=wing.size, mid=[w/2,h/2];
+        const sx=(projectWing([w,h/2])[0]-projectWing([0,h/2])[0])/w;
+        const sy=(projectWing([w/2,h])[1]-projectWing([w/2,0])[1])/h;
+        const outline=wing.outline.flat();
+        const anchor=separate ? mid : i===0 ?
+          [Math.max(...outline.map(p=>p[0])),wing.centerlines[0].at(-1)[1]] :
+          [wing.centerlines[0].at(-1)[0],Math.max(...outline.map(p=>p[1]))];
+        const target=separate ? projectWing(mid) : i===0 ?
+          [Math.min(...base.schematic.outline.flat().map(p=>p[0])),middle[1][1]] :
+          [middle[0][0],Math.min(...base.schematic.outline.flat().map(p=>p[1]))];
+        transforms[i]=([x,y])=>[target[0]+sx*(x-anchor[0]),target[1]+sy*(y-anchor[1])];
+      }
+      transforms[1]=p=>p;
+    } else {
+      // The three Second Engineering panels already share the same full photo.
+      // Match each wing at its own centre, without reintroducing relative roll.
+      for (const i of [0,2]) {
+        const original=transforms[i], [w,h]=wings[i].schematic.size;
+        const x=w*.5, y=h*(i===0 ? .84 : .16), [u,v]=original([x,y]);
+        const sx=(original([w,y])[0]-original([0,y])[0])/w;
+        const sy=(original([x,h])[1]-original([x,0])[1])/h;
+        transforms[i]=([a,b])=>[u+(a-x)*sx,v+(b-y)*sy];
+      }
+      transforms[1]=p=>p;
+    }
     const boundaries = wings.map((w,i) => w.schematic.outline.map(line => line.map(transforms[i])));
     const coords = boundaries.flat(2);
     const xs = coords.map(p=>p[0]), ys = coords.map(p=>p[1]);
@@ -150,19 +241,14 @@ const FloorPlan = (() => {
     for (const [i,w] of wings.entries()) {
       const wing = (first ? 21 : 25)+i;
       const map = xy => shift(transforms[i](xy));
+      for (const [a,b,k] of w.schematic.openings || []) openings.push([map(a),map(b),k]);
+      for (const line of w.schematic.wallLines || []) wallLines.push(line.map(map));
       if (first || i === 1) outline.push(...boundaries[i].map(poly=>poly.map(shift)));
       for (const [key,target] of Object.entries({corridors,centerlines,exterior})) {
         for (const line of w.schematic[key]) target.push(line.map(map));
       }
-      const offset = height - w.schematic.size[1] + 20;
-      const moveInset = ([x,y])=>[x,y+offset];
-      for (const inset of w.schematic.insets || []) {
-        insets.push({position:moveInset(inset.position), exterior:inset.exterior.map(l=>l.map(moveInset)),
-          corridors:inset.corridors.map(l=>l.map(moveInset))});
-      }
-      if (w.schematic.insets) height = offset+w.schematic.view_size[1]+8;
       for (const f of w.features) {
-        const move = f.separate ? moveInset : map;
+        const move = map;
         const point = move(f.point);
         if (f.kind !== "room") {
           if (rests.some(t=>t.kind===f.kind && Math.hypot(t.x-point[0],t.y-point[1])<12)) continue;
@@ -183,11 +269,294 @@ const FloorPlan = (() => {
         [width*.35,bottom*.53+64,first?"3층 연결 복도":"2층 연결 복도"],
         [width*.35,bottom*.53+128,"구름다리   23동 3층 ↔ 25동 2층"]);
     }
-    const schematic={size:[width,height], outline, corridors, centerlines, exterior, features,
-      insets, tags, matrix:base.schematic.matrix, bend:null};
-    return {...base, schematic, features, wings, routePoint:xy=>shift(projectBase(xy))};
+    // Normalize the shared courtyard, retaining the full width and height of the first floor.
+    const fw=first?1910:1216, fh=first?1743:1160;
+    const scale=Math.min(fw/width,fh/height);
+    const frame={width:fw+48,height:fh+116,dx:24+(fw-width*scale)/2,dy:58+(fh-height*scale)/2,
+      scale,turn:0,links:[]};
+    const end = first ? 2 : 0;
+    const bridgeSign = wings[end].schematic.frame?.links.find(link=>link[3].includes("구름다리"));
+    if (bridgeSign) frame.links.push([...shift(transforms[end](bridgeSign)), ...bridgeSign.slice(2)]);
+    const schematic={size:[width,height], frame, outline, corridors, centerlines, exterior, features,
+      tags, openings, wallLines, matrix:base.schematic.matrix, bend:null};
+    // Legacy routes use raw photo pixels. Project each vertex into the nearest
+    // rectified wing before applying exactly the same placement as its rooms.
+    const routePoint = xy => {
+      if (!first) return shift(projectBase(xy));
+      let best=Infinity, result;
+      wings.forEach((w,i)=>{
+        const pt=schematicPoint(w.schematic, project(xy,w.projection.matrix));
+        const line=w.schematic.centerlines[0];
+        for (let j=1;j<line.length;j++) {
+          const [x,y]=line[j-1], dx=line[j][0]-x, dy=line[j][1]-y;
+          const t=Math.max(0,Math.min(1,((pt[0]-x)*dx+(pt[1]-y)*dy)/(dx*dx+dy*dy || 1)));
+          const distance=Math.hypot(pt[0]-x-t*dx,pt[1]-y-t*dy);
+          if(distance<best){best=distance;result=shift(transforms[i](pt));}
+        }
+      });
+      return result;
+    };
+    return {...base, schematic, features, wings, routePoint,
+      gridRoutes:wings.map((layout,i)=>({layout,move:xy=>shift(transforms[i](xy))}))};
   }
 
+
+  // Keep the published layout immutable when switching to the signs inside.
+  // Place the stair landings on one axis. The two biotech wings already
+  // share the same grid, including their diagonal corridor.
+  function scienceNetwork(wings) {
+    if (wings.some(w=>!w?.schematic?.surveyed)) return null;
+    const offsets={23:[956,1540,31],24:[758,1130,32],28:[137,545,51],49:[0,0,61],30:[0,0,62]};
+    const wide=wings.length===5;
+    const size=wide?[2230,2280]:[1330,770];
+    const [width,height]=size, features=[], routes=[];
+    const frame={width:width+48,height:height+70,dx:24,dy:wide?35:-60,scale:1,turn:0,links:[]};
+    const plan={size,frame,features,outline:[],corridors:[],centerlines:[],exterior:[],
+      wallLines:[],openings:[],partitions:[],unlocated:{},joins:[],
+      tags:[[228,540,"61동"],[1050,119,"62동"]]};
+    for(const w of wings){
+      const [dx,dy,wing]=offsets[w.building], move=([x,y])=>[x+dx,y+dy];
+      const s=w.schematic;
+      routes.push({layout:w,move});
+      Object.assign(plan.unlocated,s.unlocated);
+      for(const key of ["outline","corridors","wallLines","partitions"]){
+        for(const line of s[key]||[]) plan[key].push(line.map(move));
+      }
+      for(const [a,b,k] of s.openings) plan.openings.push([move(a),move(b),k]);
+      for(const item of w.features){
+        const f={...item,owner:w.building,wing,level:w.floor,
+          point:move(item.point),shape:item.shape?.map(move)};
+        if(item.label) f.label=[...move(item.label),item.label[2]];
+        if(item.kind!=="room"){
+          f.id=wing+"-"+item.id;
+          if(item.kind!=="restroom") f.name=wing+"동 "+item.name;
+        }
+        features.push(f);
+      }
+    }
+    if(wide){
+      plan.tags.push([600,948,"51동"],[1140,1450,"32동"],[1440,1990,"31동"]);
+      plan.joins.push([408,1015,1065],[913,1521,1576],[1236,1638,1695]);
+    }
+    return {schematic:plan, features, wings, routes, floor:wings[0].floor};
+  }
+
+  function indoorView(layout) {
+    const plan = layout?.schematic;
+    if (plan?.frame) return {...layout,indoor:true};
+    if (!plan?.stack) return layout;
+    const [width,height] = plan.size;
+    const turn = ([x,y,...rest]) => [width-x,height-y,...rest];
+    const line = points => points.map(turn);
+    const feature = item => ({...item,point:turn(item.point),shape:line(item.shape),
+      ...(item.label ? {label:turn(item.label)} : {})});
+    const features = plan.features.map(feature);
+    const link = plan.stack.link;
+    const stack = {...plan.stack,core:plan.stack.core.map(feature),
+      link:{...link,point:turn(link.point),left:!link.left}};
+    return {...layout,features,gridTurn:turn,schematic:{...plan,stack,features,
+      openings:(plan.openings || []).map(([a,b,k])=>[turn(a),turn(b),k]),
+      wallLines:(plan.wallLines || []).map(line),outline:plan.outline.map(line),corridors:plan.corridors.map(line)}};
+  }
+
+  // The photo, hit targets, registered paths and interior details share this transform.
+  function frameTransform(layout) {
+    const f=layout?.schematic?.frame;
+    if (!f) return "";
+    const angle=layout.indoor ? (f.turn ? 0 : 180) : f.turn;
+    const rotation=angle===90 ? `translate(${f.height} 0) rotate(90)` :
+      angle===-90 ? `translate(0 ${f.width}) rotate(-90)` :
+      angle===180 ? `translate(${f.width} ${f.height}) rotate(180)` : "";
+    const [w,h]=layout.schematic.size;
+    const level=f.level ? ` rotate(${f.level} ${w/2} ${h/2})` : "";
+    return `${rotation} translate(${f.dx} ${f.dy}) scale(${f.scale})${level}`.trim();
+  }
+
+  function positionFloor(svg,layer,layout) {
+    const frame=layout.schematic.frame;
+    const angle=layout.indoor ? (frame.turn ? 0 : 180) : frame.turn;
+    const {width,height,scale,dx,dy}=frame;
+    svg.setAttribute("viewBox",Math.abs(angle)===90 ? `0 0 ${height} ${width}` : `0 0 ${width} ${height}`);
+    layer.setAttribute("transform",frameTransform(layout));
+    layer.setAttribute("data-frame",layout.indoor?"indoor":"map");
+    // Flip upside-down baselines in place, including diagonal and narrow labels.
+    for (const text of layer.querySelectorAll("text")) {
+      const attr=text.getAttribute("transform")||"";
+      const local=Number(attr.match(/rotate\(([-.\d]+)/)?.[1]||0);
+      const a=((angle+local+540)%360)-180;
+      if (a>89 || a< -90) {
+        text.setAttribute("transform",attr+` rotate(180 ${text.getAttribute("x")} ${text.getAttribute("y")})`);
+      }
+    }
+    for (const [x,y,side,name] of frame.links) {
+      const flip=angle===180;
+      const atTop=(side==="top")!==flip;
+      const px=flip?width-dx-x*scale:dx+x*scale;
+      const py=flip?height-dy-y*scale:dy+y*scale;
+      const pair=frame.links.filter(l=>l[2]===side);
+      const position=pair.length>1 ? (name===pair[0][3] ? width-450 : width-150) : px;
+      const cx=Math.max(147,Math.min(width-147,flip && pair.length>1 ? width-position : position)),cy=atTop?28:height-28;
+      const sign=svgElement("g",{"data-layer":"hall-link","aria-label":name+" 양방향 통로","pointer-events":"none"});
+      // Keep the leader outside the numbered rooms on a horizontal wing.
+      const elbow = atTop ? 52 : height-52;
+      const leader = layout.full && width>height
+        ? [[cx,cy],[cx,elbow],[px,elbow],[px,py]] : [[cx,cy],[px,py]];
+      sign.append(svgElement("polyline",{points:points(leader),fill:"none",stroke:"#0a6971","stroke-dasharray":"5 5","stroke-width":2}));
+      sign.append(svgElement("circle",{cx:px,cy:py,r:6,fill:"#0a6971",stroke:"white","stroke-width":2}));
+      sign.append(svgElement("rect",{x:cx-140,y:cy-21,width:280,height:42,rx:10,fill:"#085664"}));
+      sign.append(svgElement("text",{x:cx,y:cy,"font-size":23,"font-weight":700,"text-anchor":"middle",
+        "dominant-baseline":"central",fill:"white"},"↔ "+name));
+      svg.append(sign);
+    }
+  }
+
+
+  function drawInterior(layer, detail) {
+    const walls=svgElement("g", {"data-layer":"indoor-walls", "pointer-events":"none",
+      fill:"none", stroke:"#344d56", "stroke-width":2.2, "stroke-linejoin":"round", "stroke-linecap":"round"});
+    for (const line of detail.walls) walls.append(svgElement("polyline",{points:points(line)}));
+    const doors=svgElement("g", {"data-layer":"doors", "pointer-events":"none", stroke:"#006765","stroke-linecap":"round"});
+    for (const [[x,y],[u,v],kind] of detail.doors) {
+      const half=Math.max(5,Math.hypot(u-x,v-y)/2);
+      const angle=Math.atan2(v-y,u-x)*180/Math.PI;
+      const mark=svgElement("g", {"data-door":kind,
+        transform:`translate(${(x+u)/2} ${(y+v)/2}) rotate(${angle})`});
+      mark.append(svgElement("title",{},kind==="revolving"?"회전문":kind==="pair"?"양문":"문 위치"));
+      if (kind==="revolving") {
+        mark.append(svgElement("circle",{r:half,fill:"#f5fffe","stroke-width":2.5}));
+        mark.append(svgElement("path",{d:`M0 0V${-half}M0 0L${half*.866} ${half/2}M0 0L${-half*.866} ${half/2}`,
+          "stroke-width":3,fill:"none"}));
+      } else {
+        // The arc is a plan symbol. Do not infer a walkable edge or a hinge side.
+        const pair=kind==="pair";
+        const span=pair ? half : 2*half;
+        const depth=Math.min(15,span*.87);
+        mark.append(svgElement("path",{d:`M${-half} 0H${half}`,stroke:"#f9fdfc","stroke-width":5}));
+        for (const side of pair?[1,-1]:[1]) {
+          const leaf=svgElement("g",{transform:`scale(${side} 1)`,fill:"none"});
+          leaf.append(svgElement("path",{d:`M${-half} 0v${-depth}`, "stroke-width":2.45}));
+          leaf.append(svgElement("path",{d:`M${-half} ${-depth}a${span} ${depth} 0 0 1 ${span} ${depth}`,
+            "stroke-width":1.7,stroke:"#157c7a"}));
+          mark.append(leaf);
+        }
+      }
+      doors.append(mark);
+    }
+    layer.append(walls,doors);
+  }
+
+  // First-floor sign coordinates, keyed by building and outdoor routing node.
+  // Keep original sign-space positions so all views share the route transform.
+  const accessNodes = [
+    [22, 4655225089, 984, 111, "27동 북동쪽 출입구", "개방 여부 현장 확인", false],
+    [32, 4650892249, 806, 974, "산학협력센터 남서쪽 출입구", "개방 여부 현장 확인", false],
+    [16, 98104003, 1194, 298, "복지회관 남쪽 출입구", "피난도 기준 · 현장 미측량", false],
+    [24, 98132003, 1210, 170, "제2과학관 A 동쪽 출입구", "피난도 기준 · 현장 미측량 · 월~토 06~21시, 공휴일 제외", false],
+    [15, 14002081091, 613, 167, "학생회관 중앙 출입구", "개방 여부 현장 확인", false],
+    [15, 14002081097, 929, 318, "학생회관 북쪽 출입구", "개방 여부 현장 확인", false],
+    [15, 14002081098, 164, 256, "학생회관 남쪽 출입구", "개방 여부 현장 확인", false],
+    [16, 98104001, 538, 473, "복지회관 서쪽 출입구", "사용자 확인 · 개방 여부 현장 확인", false],
+    [16, 98104002, 582, 156, "복지회관 동쪽 출입구", "사용자 확인 · 개방 여부 현장 확인", false],
+    [18, 4658243999, 276, 71, "22동 1층 북쪽 출입구", "개방 여부 현장 확인", false],
+    [18, 4658244003, 107, 1048, "22동 1층 남쪽 출입구", "개방 여부 현장 확인", false],
+    [19, 4658243998, 251, 234, "23동 남쪽 출입구", "개방 여부 현장 확인", false],
+    [19, 14002081100, 58, 177, "23동 서쪽 출입구", "개방 여부 현장 확인", false],
+    [20, 4655224900, 401, 918, "25동 중정 쪽 출입구", "개방 여부 현장 확인", false],
+    [21, 4658244020, 1023, 770, "26동 중정 서쪽 출입구", "개방 여부 현장 확인", false],
+    [22, 4655224898, 411, 234, "27동 중정 남쪽 출입구", "개방 여부 현장 확인", false],
+    [22, 4655224901, 147, 396, "27동 서쪽 출입구", "개방 여부 현장 확인", false],
+    [23, 14002081063, 680, 705, "제1과학관 B 남쪽 출입구", "매일 06~24시", false],
+    [23, 14002081064, 1210, 25, "제1과학관 동쪽 A 출입문", "월~토 06~21시, 공휴일 제외", false],
+    [23, 14002081073, 280, 515, "제1과학관 서쪽 A 출입문", "월~토 06~21시, 공휴일 제외", false],
+    [24, 837164120, 750, 120, "북서쪽 A 출입문", "월~토 06~21시, 공휴일 제외", false],
+    [24, 14002081065, 850, 200, "남동쪽 A 출입문", "월~토 06~21시, 공휴일 제외", false],
+    [24, 14002081071, 195, 405, "제2과학관 A 서쪽 출입구", "월~토 06~21시, 공휴일 제외", false],
+    [24, 14002081072, 478, 515, "제2과학관 B 남쪽 출입구", "매일 06~24시", false],
+    [25, 4661892481, 1122, 192, "화학관 동쪽 출입구", "개방 여부 현장 확인", false],
+    [25, 14002033503, 211, 613, "화학관 서쪽 출입구", "개방 여부 현장 확인", false],
+    [26, 14002033504, 1274, 169, "반도체관 북쪽 출입구", "개방 여부 현장 확인", false],
+    [27, 14002081074, 623, 69, "삼성학술정보관 북쪽 출입구", "개방 여부 현장 확인", false],
+    [27, 14002081075, 614, 660, "삼성학술정보관 남쪽 출입구", "개방 여부 현장 확인", false],
+    [28, 14002081066, 1150, 170, "기초학문관 동쪽 A 출입문", "월~토 06~21시, 공휴일 제외", false],
+    [28, 14002081069, 695, 660, "기초학문관 B 남쪽 출입구", "매일 06~24시", false],
+    [28, 14002081070, 272, 465, "기초학문관 서쪽 A 출입문", "월~토 06~21시, 공휴일 제외", false],
+    [30, 1076972648, 698, 452, "남동쪽 A 출입문", "월~토 06~21시, 공휴일 제외", false],
+    [30, 14002081067, 1300, 250, "62동 A 동쪽 출입구", "월~토 06~21시, 공휴일 제외", false],
+    [32, 14002081077, 1008, 973, "산학협력센터 남동쪽 출입구", "개방 여부 현장 확인", false],
+    [32, 14002081078, 632, 508, "산학협력센터 중앙 출입구", "개방 여부 현장 확인", false],
+    [32, 14008519096, 94, 128, "산학협력센터 서쪽 출입구", "개방 여부 현장 확인", false],
+    [48, 98121001, 300, 411, "21동 남쪽 출입구", "사용자 확인 · 개방 여부 현장 확인", false],
+    [48, 98121002, 302, 73, "21동 북쪽 출입구", "사용자 확인 · 개방 여부 현장 확인", false],
+    [48, 98121003, 1180, 305, "21동 동쪽 출입구", "사용자 확인 · 개방 여부 현장 확인", false],
+    [49, 1076972670, 588, 342, "북서쪽 A 출입문", "월~토 06~21시, 공휴일 제외", false],
+    [49, 14002081068, 355, 730, "61동 B 남쪽 출입구", "매일 06~24시", false],
+    [87, 14001993709, 918, 402, "CNS센터 서쪽 출입구", "개방 여부 현장 확인", false],
+    [87, 14001993711, 1205, 341, "CNS센터 남쪽 출입구", "개방 여부 현장 확인", false],
+    [88, 14001993710, 343, 468, "E센터 서쪽 출입구", "개방 여부 현장 확인", false]
+  ];
+
+  function drawAccess(layer, layout, select) {
+    if (layout.floor !== "1F" || !layout.schematic || layout.schematic.directoryOnly) return;
+    const parts = layout.routes || layout.gridRoutes || [{layout,move:layout.gridTurn || (p=>p)}];
+    for (const {layout:part,move} of parts) {
+      for (const [owner,node,x,y,name,detail,estimated] of accessNodes) {
+        if (owner !== part.building) continue;
+        const [cx,cy] = move([x,y]);
+        const item={id:"access-"+node,kind:"access",owner,name,note:detail+" · 노드 "+node,point:[cx,cy]};
+        const mark=selectable(item,select);
+        mark.setAttribute("data-node",node);
+        mark.setAttribute("data-estimated",String(estimated));
+        mark.setAttribute("aria-label",name+" · "+detail);
+        mark.querySelector("title").textContent=name+" · "+item.note;
+        const frame=layout.schematic.frame;
+        const angle=frame ? (layout.indoor ? (frame.turn ? 0 : 180) : frame.turn) : 0;
+        const r=layout.wings ? 1.45 : 1;
+        mark.setAttribute("transform",`translate(${cx} ${cy}) rotate(${-angle}) scale(${r})`);
+        mark.append(svgElement("circle",{r:25,fill:"transparent"}));
+        const style={fill:estimated?"#aa4505":"#006455",stroke:"white","stroke-width":3};
+        mark.append(estimated ? svgElement("path",{d:"M0 -23 L23 0 0 23 -23 0 Z",...style}) :
+          svgElement("circle",{r:18,...style}));
+        mark.append(svgElement("path",{d:"M-6 9V-9H6V9M-9 9H9M1 0H3",stroke:"white",fill:"none",
+          "stroke-width":2.5,"stroke-linecap":"round","pointer-events":"none"}));
+        layer.append(mark);
+      }
+    }
+  }
+
+  // Straighten only near-orthogonal wall runs. Retain intentional chamfers.
+  function levelWalls(line, level=0) {
+    if (level) {
+      const angle=level*Math.PI/180, c=Math.cos(angle), s=Math.sin(angle);
+      const turn=k=>([x,y])=>[x*c-k*y*s,k*x*s+y*c];
+      return levelWalls(line.map(turn(1))).map(turn(-1));
+    }
+    const points=line.map(p=>p.slice());
+    for(const axis of [0,1]){
+      const edges=line.map(([x,y],i)=>{
+        const [u,v]=line[(i+1)%line.length];
+        return Math.abs(axis ? y-v : x-u) <= .10*Math.hypot(x-u,y-v);
+      });
+      const start=edges.indexOf(false);
+      if(start<0) continue;
+      let run=[];
+      for(let j=1;j<=line.length;j++){
+        const i=(start+j)%line.length;
+        run.push(i);
+        if(edges[i]) continue;
+        const mean=run.reduce((sum,k)=>sum+line[k][axis],0)/run.length;
+        for(const k of run) points[k][axis]=mean;
+        run=[];
+      }
+    }
+    // Several traced corners contain sub-pixel segments. After straightening
+    // they can fold back along the same edge, producing invalid room polygons.
+    for (let i=points.length-1; i>=0 && points.length>3; i--) {
+      const [x,y]=points[i], [u,v]=points[(i+1)%points.length];
+      const [a,b]=points[(i+points.length-1)%points.length];
+      if ((x===u && y===v) || (a===x && x===u) || (b===y && y===v)) points.splice(i,1);
+    }
+    return points;
+  }
 
   function roomLayer(layout, title, select) {
     const {view, yScale, unit, point} = roomStage(layout);
@@ -195,24 +564,38 @@ const FloorPlan = (() => {
       "aria-label": title});
     const layer = svgElement("g", {transform: `scale(1 ${yScale})`});
     svg.append(layer);
-    const clean = layout.schematic;
+    let clean = layout.schematic;
+    if (clean && layout.building===32) {
+      // Industry Hall has a deliberately diagonal lobby and straight outer walls.
+      clean={...clean,outline:clean.outline.map(line=>levelWalls(line))};
+    }
+    if (layout.full) svg.setAttribute("data-wing",layout.schematic.single.number);
     if (clean) {
-      for (const inset of clean.insets || []) {
-        const [x, y] = inset.position;
-        layer.append(svgElement("line", {x1:x, y1:y - 18, x2:view[2] - x, y2:y - 18,
-          stroke:"#89978e", "stroke-dasharray":"7 5"}));
-        layer.append(svgElement("text", {x, y, fill:"#27463e", "font-size":Math.min(16, (view[2]-32)/25), "font-weight":700},
-          "추가 호실 · 본도면과 연결 위치 확인 필요"));
-        for (const shape of inset.corridors) layer.append(polygon(shape, "#c6e7ed", "none", 0));
-        for (const line of inset.exterior) layer.append(svgElement("polyline", {points:points(line),
-          fill:"none", stroke:"#89978e", "stroke-width":1}));
-      }
       for (const shape of clean.outline) layer.append(polygon(shape, "#f6f8f7", "none", 0));
       for (const shape of clean.corridors) layer.append(polygon(shape, "#c6e7ed", "none", 0));
+      for (const core of clean.stack?.core || []) {
+        const [x,y] = core.point;
+        layer.append(polygon(core.shape, core.kind==="stairs" ? "#bed6ef" : "#eef1f3", "#63829b", 1.5));
+        layer.append(svgElement("text",{x,y,"font-size":19,"font-weight":700,"text-anchor":"middle",
+          "dominant-baseline":"central",fill:"#234861"},core.name));
+      }
+      if (clean.stack && clean.features.some(f=>f.uncertain)) {
+        layer.append(svgElement("text",{x:60,y:65,"font-size":21,fill:"#844409"},
+          "황색 점선 · "+clean.features.find(f=>f.uncertain).note));
+      }
       for (const line of clean.partitions || []) layer.append(svgElement("polyline", {
-        points: points(line), "data-layer": "partitions", fill: "none", stroke: clean.features.length ? "#9eafa9" : "#738982",
+        points: points(line), "data-layer": "partitions", fill: "none", stroke: clean.features.length ? "#708984" : "#415d61",
         "stroke-width": 1.1, "stroke-linejoin": "round", "pointer-events": "none"}));
-      for (const line of clean.centerlines) layer.append(svgElement("polyline", {points: points(line), fill: "none",
+      if(clean.centre) {
+        for(const line of clean.centerlines) layer.append(svgElement("polyline",{
+          points:points(line),fill:"none",stroke:"#c5e9eb","stroke-width":14,"stroke-linejoin":"round"}));
+        for(const core of clean.cores) {
+          const [x,y]=core.point;
+          layer.append(polygon(core.shape,core.name==="계단"?"#c9dff4":"#e3e9f3","#627f99",1));
+          layer.append(svgElement("text",{x,y,"font-size":core.name==="화장실"?10:9,"text-anchor":"middle",
+            "dominant-baseline":"central","font-weight":700,fill:"#284863",transform:"rotate("+core.angle+" "+x+" "+y+")"},core.name));
+        }
+      } else for (const line of clean.centerlines) layer.append(svgElement("polyline", {points: points(line), fill: "none",
         stroke: "#428496", "stroke-width": clean.features.length ? 2 : 4, "stroke-dasharray": "6 4"}));
     } else if (layout.reviewed?.outline.length) {
       const drawing = layout.reviewed;
@@ -237,10 +620,24 @@ const FloorPlan = (() => {
         drawRestroom(group, item, [x, y], unit);
       } else if (item.kind !== "room") {
         drawServiceArea(group, item, point, unit, yScale);
+        if (item.kind==="entry" && (clean?.interior?.doors || clean?.openings || []).some(([a,b])=>Math.hypot(x-(a[0]+b[0])/2,y-(a[1]+b[1])/2)<23)) {
+          // Keep the existing accessible hit area but avoid superimposing the legacy brown icon.
+          group.querySelector("g")?.setAttribute("visibility","hidden");
+        }
       } else if (item.shape) {
-        const shape = item.shape.map(point), xs = shape.map(pair => pair[0]);
-        const wall = item.directory ? "#335f55" : clean ? "#65837b" : item.boundary_source === "reviewed_plan" ? "#89978e" : "none";
-        group.append(polygon(shape, item.directory ? "#eaf7ed" : clean ? "#e3f2e9" : "#dbece2", wall, (item.directory ? 1.15 : clean ? .56 : .72) * unit, {class: "room-area", "pointer-events": "fill", "fill-opacity": clean ? 1 : .48}));
+        const rawShape=item.shape.map(point);
+        const shape=[15,16,48,18,19,20,21,22,27,32].includes(item.owner ?? layout.building) && item.kind==="room" ?
+          levelWalls(rawShape,clean?.frame?.level) : rawShape;
+        const xs = shape.map(pair => pair[0]);
+        const wall = item.directory ? "#335f55" : clean?.interior ? "none" : clean ? "#38585a" : item.boundary_source === "reviewed_plan" ? "#89978e" : "none";
+        group.append(polygon(shape, item.directory ? "#eaf7ed" : clean ? "#e3f2e9" : "#dbece2", wall, (item.directory ? 1.15 : clean ? 1.18 : .72) * unit, {class: "room-area", "pointer-events": "fill", "fill-opacity": clean ? 1 : .48}));
+        if (item.uncertain) {
+          const area = group.lastElementChild;
+          area.setAttribute("fill","#ffedd0");
+          area.setAttribute("stroke","#9b5613");
+          area.setAttribute("stroke-width","2");
+          area.setAttribute("stroke-dasharray","6 4");
+        }
         const width = item.label ? item.label[2] * item.name.length * .52 / .91 : Math.max(...xs) - Math.min(...xs);
         group.append(label({...item, point: [x, y]}, width < item.id.length * 6.2 * unit, yScale, unit, width * .91));
         occupied.push(textBox(x, y, Math.min(width * .47, item.name.length * 3.3 * unit), 6 * unit));
@@ -263,8 +660,21 @@ const FloorPlan = (() => {
       layer.append(group);
     }
     if (clean) {
+      const link = clean.stack?.link;
+      if (link) {
+        const [x,y] = link.point;
+        const sign = svgElement("g", {"data-layer":"hall-link", transform:`translate(${x} ${y}) rotate(${link.angle})`,
+          "pointer-events":"none", "aria-label":link.target+" 양방향 통로"});
+        sign.append(svgElement("rect",{x:-102,y:-19,width:204,height:38,rx:10,fill:"#085664"}));
+        const arrow = link.left ? -67 : 67;
+        sign.append(svgElement("path",{transform:`translate(${arrow} 0)`,d:"M-24 0H24 M-14 -10L-24 0L-14 10 M14 -10L24 0L14 10",
+          fill:"none",stroke:"white","stroke-width":4,"stroke-linejoin":"round","stroke-linecap":"round"}));
+        sign.append(svgElement("text",{x:link.left?30:-30,y:1,"text-anchor":"middle","dominant-baseline":"central",
+          "font-size":25,"font-weight":700,fill:"white"},link.target));
+        layer.append(sign);
+      }
       for (const [x,y,name] of clean.tags || []) {
-        layer.append(svgElement("text", {x,y,"font-size":clean.crop?22:name.length>8?29:40,"font-weight":800,fill:name.startsWith("구름다리")?"#255e81":"#135743",
+        layer.append(svgElement("text", {x,y,"font-size":clean.centre?26:clean.crop?22:name.length>8?29:40,"font-weight":800,fill:name.startsWith("구름다리")?"#255e81":"#135743",
           "text-anchor":"middle","pointer-events":"none"}, name));
       }
       const wall = {"data-layer": "exterior", fill: "none", stroke: "#27463e",
@@ -272,6 +682,29 @@ const FloorPlan = (() => {
       for (const shape of clean.outline) layer.append(svgElement("polygon", {points: points(shape), ...wall}));
       for (const line of clean.exterior) layer.append(svgElement("polyline", {points: points(line), ...wall}));
     }
+    if (clean?.interior) drawInterior(layer,clean.interior);
+    else if (clean?.openings?.length || clean?.wallLines?.length)
+      drawInterior(layer,{walls:clean.wallLines,doors:clean.openings});
+    for(const [x,y] of clean?.portals || []) {
+      const mark=svgElement("g",{"data-layer":"hall-link","aria-label":"36동과 37동 연결부",
+        transform:"translate("+x+" "+y+")","pointer-events":"none"});
+      mark.append(svgElement("rect",{x:-18,y:-8,width:36,height:16,rx:7,fill:"#095e65"}));
+      mark.append(svgElement("path",{d:"M-12 0H12 M-7 -4L-12 0L-7 4 M7 -4L12 0L7 4",
+        stroke:"white","stroke-width":1.9,fill:"none"}));
+      layer.append(mark);
+    }
+    if (clean?.joins) {
+      // Hide the artificial boundary where the two cropped signs touch.
+      layer.append(svgElement("path",{d:"M648 407 L667 388",stroke:"#c6e7ed","stroke-width":19,"pointer-events":"none"}));
+      for (const [x,a,b] of clean.joins) {
+        const g=svgElement("g",{"data-layer":"landing","pointer-events":"none"});
+        g.append(svgElement("rect",{x:x-12,y:a,width:24,height:b-a,fill:"#c6e7ed",stroke:"#235955","stroke-width":2}));
+        for(let y=a+5;y<b;y+=6) g.append(svgElement("path",{d:"M"+(x-12)+" "+y+"h24",stroke:"#598281","stroke-width":1.6}));
+        layer.append(g);
+      }
+    }
+    drawAccess(layer,layout,select);
+    if (clean?.frame) positionFloor(svg,layer,layout);
     return svg;
   }
 
@@ -346,6 +779,10 @@ const FloorPlan = (() => {
         group.append(label({...item, point: point(item.point)}, width < name.length * 6.2 * unit, yScale, unit, width * .91));
       } else {
         drawServiceArea(group, item, point, unit, yScale);
+        if (item.kind==="entry" && (clean?.interior || clean?.openings?.length)) {
+          // Keep the existing accessible hit area but avoid superimposing the legacy brown icon.
+          group.querySelector("g")?.setAttribute("visibility","hidden");
+        }
       }
       layer.append(group);
     }
@@ -360,7 +797,7 @@ const FloorPlan = (() => {
 
   function exportSvg(layout, title) {
     const svg = drawVector(layout, title, () => {});
-    const [width, height] = layout.schematic?.view_size || size(layout);
+    const [,,width,height] = svg.getAttribute("viewBox").split(" ").map(Number);
     svg.setAttribute("width", Math.round(width * 1.6));
     svg.setAttribute("height", Math.round(height * 1.6));
     for (const item of svg.querySelectorAll("[tabindex]")) {
@@ -452,27 +889,76 @@ const FloorPlan = (() => {
   }
 
   function showRoute(drawing, layout, segments) {
+
     if (layout.parts) {
       layout.parts.forEach((part,i)=>showRoute(drawing.querySelector(`[data-panel="${i}"]`),part,segments));
       return;
     }
     drawing.querySelector(".floor-route")?.remove();
-    const matching = segments.filter(segment => segment.photo === layout.photo && segment.floor === layout.floor);
+    const sources = layout.routes || (segments.some(s=>s.grid) && layout.gridRoutes) ||
+      [{layout,move:layout.gridTurn || (xy=>xy)}];
+    const matching = sources.flatMap(({layout:part,move}) =>
+      segments.filter(s=>s.floor===part.floor && (s.grid ? s.grid===part.building : s.photo===part.photo || s.photo===part.schematic?.routePhoto))
+        .map(segment=>({segment,part,move})));
     if (!matching.length) return;
     const [width,height] = size(layout);
     const layer = svgElement("g", {class:"floor-route", "pointer-events":"none", "aria-label":"실내 안내 구간"});
-    for (const segment of matching) {
+    if (layout.schematic?.frame) layer.setAttribute("transform",frameTransform(layout));
+    const ends=new Set(), transfers=new Map(), markers=svgElement("g",{});
+    const joins = new Map();
+    for (const {segment,part,move} of matching) {
       const coordinates = segment.points.map(value => {
-        if (layout.routePoint) return layout.routePoint(value);
+        if (segment.grid) return move(value);
+        if (part.routePoint) {
+          const xy=part.routePoint(value);
+          return xy && move(xy);
+        }
         if (layout.schematic) return schematicPoint(layout.schematic, project(value, layout.projection.matrix));
         const [x,y] = toFraction(layout, value);
         return [x * width,y * height];
       });
+      if(segment.junction) {
+        const from=joins.get(segment.junction);
+        if(from) layer.append(svgElement("polyline",{points:points([from,coordinates[0]]),fill:"none",
+          stroke:"#075dad","stroke-width":4,"vector-effect":"non-scaling-stroke"}));
+        else joins.set(segment.junction,coordinates[0]);
+        const [cx,cy]=coordinates[0];
+        markers.append(svgElement("circle",{cx,cy,r:8,fill:"#075dad",stroke:"white","stroke-width":2}));
+      }
+      if (!segment.transfer && (segment.departure || segment.arrival)) {
+        for(const [flag,p,color] of [[segment.departure,coordinates[0],"#075dad"],
+                                     [segment.arrival,coordinates.at(-1),"#00835b"]]) {
+          if(flag) markers.append(svgElement("circle",{cx:p[0],cy:p[1],r:12,fill:color,stroke:"white","stroke-width":3}));
+        }
+      }
+      if (segment.transfer) {
+        const [cx,cy]=coordinates[0];
+        const key=cx+","+cy;
+        if(transfers.has(key)) {
+          transfers.get(key).textContent="↕";
+          continue;
+        }
+        markers.append(svgElement("circle",{cx,cy,r:15,fill:"#ad4607",stroke:"white","stroke-width":3}));
+        const label=svgElement("text",{x:cx,y:cy+5,fill:"white","text-anchor":"middle","font-size":14});
+        transfers.set(key,label);
+        label.textContent=segment.transfer;
+        markers.append(label);
+      }
+      if(segment.grid && layout.routes) for(const xy of coordinates) ends.add(xy.join(","));
+      if (coordinates.some(point=>!point) || coordinates.every(p=>p[0]===coordinates[0][0] && p[1]===coordinates[0][1])) continue;
+      if(layout.routes) for(const xy of coordinates) ends.add(xy.join(","));
       layer.append(svgElement("polyline", {points:points(coordinates), fill:"none", stroke:"#075dad",
         "stroke-width":4, "stroke-linecap":"round", "vector-effect":"non-scaling-stroke"}));
     }
+    for (const [x,a,b] of layout.schematic?.joins || []) {
+      if (ends.has([x,a].join(",")) && ends.has([x,b].join(","))) {
+        layer.append(svgElement("polyline",{points:points([[x,a],[x,b]]),fill:"none",
+          stroke:"#075dad","stroke-width":4,"vector-effect":"non-scaling-stroke"}));
+      }
+    }
+    layer.append(markers);
     drawing.append(layer);
   }
 
-  return {bridge, linked, download, draw, drawVector, fitRoomLabels, fromFraction, preference, resolve, roomLayer, showRoute, size, toFraction};
+  return {bridge, centrePlan, scienceNetwork, frameTransform, indoorView, linked, download, draw, drawVector, fitRoomLabels, fromFraction, preference, resolve, roomLayer, showRoute, size, toFraction};
 })();

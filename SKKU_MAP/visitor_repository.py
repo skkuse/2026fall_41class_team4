@@ -65,6 +65,10 @@ def building_places(db):
     introductions = building_introductions()
     for building in buildings:
         building.update(kind="building", category=building.get("category") or "교내 건물", aliases=aliases[building["id"]])
+        if building["building_no"] in {"91","93","95","98"}:
+            short = building["name"].removeprefix("기숙사").strip()
+            if short not in building["aliases"]:
+                building["aliases"].append(short)
         if introduction := introductions.get(building["name"]):
             building["introduction"] = introduction
     return buildings

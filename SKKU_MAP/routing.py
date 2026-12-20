@@ -1,7 +1,7 @@
 """Find a walking route through the current campus SQLite snapshot."""
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from heapq import heappop, heappush
 import json
@@ -43,20 +43,16 @@ def outdoor_edges(conn, indoor_pairs=None):
             yield a, b, distance
 
 
-def find_route(conn, start_node, *, building_id=None, facility_id=None, target_node=None,
-               preference="shortest", when=None, indoor_only=False):
-    """Choose a reachable entrance or indoor destination on a dated traversal."""
-    if sum(value is not None for value in (building_id, facility_id, target_node)) != 1:
-        raise ValueError("Specify one destination")
-    if preference not in {"shortest", "rain"}:
-        raise ValueError("Choose shortest or rain")
-    when = when or datetime.now(KST)
-    if when.utcoffset() is None:
-        raise ValueError("Provide a timezone-aware time")
-    when = when.astimezone(KST)
-    if not conn.execute("SELECT 1 FROM nodes WHERE id=?", (start_node,)).fetchone():
-        raise ValueError("Start node is missing")
+def outdoor_approach(conn, building, node, closed):
+    if (building, node) not in closed:
+        return node
+    # Do not end a fallback walk on the closed door itself.
+    adjacent = [(d, b if a == node else a) for a,b,d in outdoor_edges(conn) if node in (a,b)]
+    return next((n for _,n in sorted(adjacent) if (building,n) not in closed), None)
 
+
+def entrance_state(conn, when=None):
+    when = (when or datetime.now(KST)).astimezone(KST)
     schedules = {key: json.loads(value) for key, value in conn.execute("""
         SELECT key,value FROM dataset WHERE key IN (
             SELECT schedule_key FROM building_entrances UNION SELECT schedule_key FROM indoor_passages
@@ -76,6 +72,30 @@ def find_route(conn, start_node, *, building_id=None, facility_id=None, target_n
         else:
             closed_nodes.add((building, node))
 
+    return usable_doors, closed_nodes, is_open
+
+
+def find_route(conn, start_node, *, building_id=None, facility_id=None, target_node=None,
+               preference="shortest", when=None, indoor_only=False, splits=None, plan=None, entrance_floor=None):
+    """Choose a reachable entrance or indoor destination on a dated traversal."""
+    if sum(value is not None for value in (building_id, facility_id, target_node)) != 1:
+        raise ValueError("Specify one destination")
+    if preference not in {"shortest", "rain"}:
+        raise ValueError("Choose shortest or rain")
+    when = when or datetime.now(KST)
+    if when.utcoffset() is None:
+        raise ValueError("Provide a timezone-aware time")
+    when = when.astimezone(KST)
+    splits = splits or {}
+    if plan and not indoor_only:
+        raise ValueError("Plan nodes are indoor only")
+    # Plan vertices are scoped to this search. No synthetic map coordinates.
+    def known(n):
+        return n in splits or (plan and str(n) in plan["points"])
+    if not known(start_node) and not conn.execute("SELECT 1 FROM nodes WHERE id=?", (start_node,)).fetchone():
+        raise ValueError("Start node is missing")
+
+    usable_doors, closed_nodes, is_open = entrance_state(conn, when)
     goals, fallback = {}, None
     if facility_id is not None:
         item = conn.execute("SELECT building_id,node_id,floor FROM facilities WHERE id=?", (facility_id,)).fetchone()
@@ -89,13 +109,17 @@ def find_route(conn, start_node, *, building_id=None, facility_id=None, target_n
         if item is None:
             raise ValueError("Building is missing")
         name, fallback = item
+        fallback = outdoor_approach(conn, building_id, fallback, closed_nodes)
         # A facility's own reachable node takes priority over a building entrance.
         entrance_goals = usable_doors[building_id]
-        if facility_id is not None and any(door["floor"] is None for door in entrance_goals.values()):
+        if entrance_floor:
+            entrance_goals = {n:d for n,d in entrance_goals.items() if d["floor"] == entrance_floor}
+            fallback = None
+        if facility_id is not None:
             same_floor = {node: door for node, door in entrance_goals.items() if door["floor"] == room_floor}
-            entrance_goals = same_floor or {node: door for node, door in entrance_goals.items() if door["floor"] is None}
+            entrance_goals = same_floor or {node: door for node, door in entrance_goals.items() if door["floor"] is None} or entrance_goals
     else:
-        if not conn.execute("SELECT 1 FROM nodes WHERE id=?", (target_node,)).fetchone():
+        if not known(target_node) and not conn.execute("SELECT 1 FROM nodes WHERE id=?", (target_node,)).fetchone():
             raise ValueError("Destination node is missing")
         goals[target_node] = {"kind": "node"}
         entrance_goals = {}
@@ -114,11 +138,21 @@ def find_route(conn, start_node, *, building_id=None, facility_id=None, target_n
         indoor_pairs = {frozenset(row[:2]) for row in passages}
         for a, b, distance in outdoor_edges(conn, indoor_pairs):
             join(Step(a, b, distance, "outdoor"))
+    if plan:
+        passages.extend(plan["edges"])
     for row in passages:
         step = Step(*row[:9])
         if (is_open(*row[9:]) and (step.start_building, step.start) not in closed_nodes
                 and (step.end_building, step.end) not in closed_nodes):
-            join(step)
+            # Split only traversable corridors. Two rooms can share the same edge.
+            cuts = sorted((t, n) for n, (a, b, t) in splits.items()
+                          if (a, b) == (step.start, step.end))
+            if not cuts:
+                join(step)
+                continue
+            chain = [(0, step.start), *cuts, (1, step.end)]
+            for (t, a), (u, b) in zip(chain, chain[1:]):
+                join(replace(step, start=a, end=b, distance=(u-t)*step.distance))
 
     costs = {start_node: (0.0, 0.0)}
     pending = [(0.0, 0.0, start_node)]

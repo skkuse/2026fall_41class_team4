@@ -18,6 +18,22 @@ for (const ids of families) {
     const floor=n+"F";
     const parts=ids.map(id=>campusPlans.buildings.find(b=>b.id===id).floors[floor].plans
       .map(photo=>plan.resolve(id,floor,photo,true)).find(w=>w?.schematic));
+    if (ids[0]===20) {
+      for (const [index,w] of parts.entries()) {
+        const {number,frame,outline,partitions,bounds}=w.schematic;
+        assert.equal(number,String(25+index));
+        assert.equal(outline.length,1);
+        assert.equal(partitions.length,0);
+        assert(index===1 ? frame.height>3*frame.width : frame.width>1.8*frame.height);
+        const [left,top,right,bottom]=bounds;
+        for (const f of w.features) {
+          const [x,y]=f.point;
+          assert(x>=left && x<=right && y>=top && y<=bottom);
+        }
+        assert.equal(w.features.filter(f=>f.kind==="room").length,
+          w.full.features.filter(f=>f.kind==="room").length);
+      }
+    }
     const linked=plan.linked(parts);
     assert(linked);
     const rooms=linked.features.filter(f=>f.kind==="room");
@@ -38,5 +54,7 @@ for (const ids of families) {
   }
 }
 const all=plan.bridge(panels.reverse());
-assert.equal(all.features.filter(f=>f.kind==="room").length,170);
+assert.equal(all.features.filter(f=>f.kind==="room").length,169); // 21314 is represented by the two directory rooms only.
+assert(!all.features.some(f=>f.id==="21314"));
+for(const room of ["21314A","21314B"]) assert(all.features.some(f=>f.id===room));
 console.log({total,registered,drawingOnly:total-registered});
