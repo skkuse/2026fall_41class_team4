@@ -16,6 +16,7 @@ ENGINEERING_REAR_ENTRANCES = {"25": 92025001}
 ENGINEERING_COURTYARD_ENTRANCE = 92025002
 
 
+# 공학관 후문과 보행 연결 데이터 등록
 def install(conn):
     # Remove the retired red-line segment when updating an existing map database.
     retired = (14001993715, 920231002, 920231003, 920231004, 920231005, 4658243999)

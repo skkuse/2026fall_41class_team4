@@ -95,6 +95,7 @@ SCHEDULES = {96132003:"A", 96131001:"B", 96132001:"B", 96132002:"A", 96151001:"B
 APPROXIMATE_NODES = frozenset(node for _,_,node,_,link in DOORS if link)
 
 
+# 출입구 좌표를 선분에 투영
 def projection(a, b, p):
     y, x = a
     dy, dx = b[0]-y, b[1]-x
@@ -105,6 +106,7 @@ def projection(a, b, p):
     return y+t*dy, x+t*dx
 
 
+# 출입구 노드와 인접 보행 연결 등록
 def install(db, osm):
     expected = {r[2] for r in DOORS}
     wall_nodes = {n for a,b,_ in WALLS.values() for n in (a,b)}
@@ -122,6 +124,7 @@ def install(db, osm):
                (json.dumps(daily),))
     positions = {n:(y,x) for n,y,x in db.execute("SELECT id,latitude,longitude FROM nodes")}
     buildings = dict(db.execute("SELECT building_no,id FROM buildings"))
+    # 이름과 좌표가 있는 지점 등록
     def point(n, xy, name):
         if n in positions and distance(xy, positions[n]) > .15:
             raise ValueError(f"Conflicting coordinates for {n}")
@@ -129,6 +132,7 @@ def install(db, osm):
             db.execute("INSERT INTO nodes VALUES (?,?, 'walk',?,?)",(n,name,*xy))
             positions[n] = xy
 
+    # 두 노드를 지정한 유형으로 연결
     def connect(a,b,kind):
         if not db.execute("SELECT 1 FROM edges WHERE (start_node=? AND end_node=?) OR (start_node=? AND end_node=?)",
                           (a,b,b,a)).fetchone():
@@ -182,6 +186,7 @@ def install(db, osm):
 
     # Split parent paths first. A child split may already exist on reinstallation.
     branches = {link:98000000000+pk for pk,_,_,_,link in DOORS if isinstance(link,tuple)}
+    # 기존 연결 여부 확인
     def linked(a,b):
         if db.execute("SELECT 1 FROM edges WHERE start_node=? AND end_node=?", (a,b)).fetchone():
             return True

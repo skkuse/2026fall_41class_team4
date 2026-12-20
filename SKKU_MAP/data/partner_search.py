@@ -2,30 +2,36 @@
 import re
 
 
+# 등록된 제휴 내용 조회
 def offers(db):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='restaurant_partners'").fetchone():
         return {}
     return {row["restaurant_id"]: dict(row) for row in db.execute("SELECT * FROM restaurant_partners")}
 
 
+# 검색 비교용 표기 통일
 def compact(text):
     return re.sub(r"[^가-힣a-z0-9]", "", text.lower()).replace("성균관대", "성대")
 
 
+# 제휴 질문 여부 판별
 def partner_question(text):
     return re.search(r"제휴|스꾸패스|skkupass|할인|혜택|총학(?:생회)?(?:업체|식당|카페)|음료(?:수)?.{0,5}(?:무료|서비스|제공)", compact(text))
 
 
+# 선택 조건에 맞는 제휴점 추출
 def matching_partners(places, text, category):
     raw = compact(text)
 
     if re.search("츄플러스|르[븨비]밀크", raw):
         return []
 
+    # 업체의 검색 대상 명칭 구성
     def names(p):
         return {compact(p["name"]), compact(p["partner"]["label"]),
                 compact(p["name"].split()[0]) if len(p["name"].split()[0]) >= 3 else ""}
 
+    # 질문에 언급된 업체 판별
     def mentioned(name):
         if name == "합":
             return re.search(r"(?<![가-힣])합(?=\s|에서|은|도|의|제휴|할인|혜택|$)", text)
@@ -62,10 +68,12 @@ def matching_partners(places, text, category):
     return sorted(found, key=lambda p:p["name"])
 
 
+# 제휴 혜택과 유의사항을 문장으로 구성
 def offer_lines(place):
     offer = place["partner"]
     return " · ".join(filter(None, (offer["benefit"], offer["conditions"], offer["warning"])))
 
+# 개별 업체의 상세 정보 요청 판별
 def detail_request(db, text):
     """Resolve a single named partner before treating its name as a dish."""
     question = compact(text)

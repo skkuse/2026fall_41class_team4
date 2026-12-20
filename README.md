@@ -12,7 +12,7 @@ python -B SKKU_MAP/serve.py --disable-ai
 
 실행 창에 표시된 주소를 브라우저에서 엽니다. 지도와 검색은 포함된 SQLite와 지도 자산을 사용합니다. 학교 공식 식단 및 외부 지도에는 인터넷 연결이 필요합니다.
 
-AI 검색을 로컬에서 사용하려면 `SKKU_MAP/openai.example.json`을 같은 폴더의 `openai.local.json`으로 복사해 본인 키를 설정하고, 실행 명령에서 `--disable-ai`를 뺍니다. Hypercorn으로 HTTPS를 구성하는 경우에는 `python -m pip install -r SKKU_MAP/requirements.txt`로 의존성을 설치합니다.
+AI 검색을 로컬에서 사용하려면 `SKKU_MAP/openai.example.json`을 새로 만든 폴더의 `SKKU_MAP/.private/openai.local.json`으로 복사해 본인 키를 설정하고, 실행 명령에서 `--disable-ai`를 뺍니다. Hypercorn으로 HTTPS를 구성하는 경우에는 `python -m pip install -r SKKU_MAP/requirements.txt`로 의존성을 설치합니다.
 
 ## 구성
 

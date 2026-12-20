@@ -1,6 +1,7 @@
 "use strict";
 
 window.DeviceLocation = {
+  // 기기의 현재 좌표와 위치 정확도 읽기
   read() {
     if (!window.isSecureContext) {
       return Promise.reject(new Error("현재 위치는 HTTPS 주소에서 확인할 수 있습니다."));

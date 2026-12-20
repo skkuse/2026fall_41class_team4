@@ -15,12 +15,14 @@ from visitor_catalog import known_unconfirmed_price, sale_menu
 
 
 HERE = Path(__file__).resolve().parent
+# 지도에 그릴 지형과 건물 형상 구성
 @lru_cache(maxsize=1)
 def map_geometry():
     values = json.loads((HERE / "data/map_geometry.json").read_text(encoding="utf-8"))
     return values["neighborhood"], values["labels"]
 
 
+# 확인된 주소 표기 수집
 def checked_address_labels(folder):
     labels = {}
     for source in sorted(folder.glob("restaurant_address_*.csv")):
@@ -31,6 +33,7 @@ def checked_address_labels(folder):
     return labels
 
 
+# 장소와 지도 데이터를 브라우저용으로 구성
 def discovery_data(db, data_folder):
     address_labels = checked_address_labels(data_folder)
     center = list(db.execute("SELECT latitude, longitude FROM buildings WHERE building_no='48'").fetchone())
@@ -97,10 +100,12 @@ def discovery_data(db, data_folder):
     return result
 
 
+# 검색 데이터를 JS로 직렬화
 def discovery_script(data):
     return ("window.campusDiscovery = " + json.dumps(data, ensure_ascii=False, separators=(",", ":")) + ";\n").encode("utf-8")
 
 
+# 내보내기에 필요한 데이터 준비
 def prepare():
     database = HERE / "data/skku_map.sqlite3"
     target = HERE / "campus_map/discovery-data.js"

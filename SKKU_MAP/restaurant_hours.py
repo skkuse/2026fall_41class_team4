@@ -14,6 +14,7 @@ BREAK = re.compile(r"(?:BT|B\.T\.?|브레이크\s*타임|휴게\s*시간)\s*[:�
 OFF = re.compile(r"^(?:정기\s*)?휴무|^영업\s*안\s*함")
 
 
+# 하루 기준 시각을 분으로 변환
 def clock_minutes(text):
     match = re.fullmatch(CLOCK, text.strip())
     if not match or int(match[2]) > 24 or int(match[2]) == 24 and int(match[3]) != 0:
@@ -21,6 +22,7 @@ def clock_minutes(text):
     return int(match[2]) * 60 + int(match[3]) + (1440 if match[1] or "(+1)" in text else 0)
 
 
+# 분 값을 표시용 시각으로 변환
 def display_clock(minutes):
     day, clock = divmod(minutes, 1440)
     return ("익일 " if day else "") + f"{clock // 60:02}:{clock % 60:02}"
@@ -32,10 +34,12 @@ class Schedule:
     breaks: tuple = ()
     last_orders: tuple = ()
 
+    # 지정 시각이 시간 구간에 속하는지 검사
     def covers(self, minute):
         return (any(start <= minute < end for start, end in self.spans)
                 and not any(start <= minute < end for start, end in self.breaks))
 
+    # 브레이크타임과 주문 마감에 따른 상태 판정
     def order_status(self, minute):
         """Return True when a relevant last order is recorded, or None when absent."""
         if not self.covers(minute):
@@ -50,6 +54,7 @@ class Schedule:
         return minute <= max(stops) if stops else None
 
 
+# 영업 시작과 종료 시각 추출
 def parsed_span(match):
     start, end = (clock_minutes(match[key]) for key in ("start", "end"))
     if start is None or end is None or start == end:
@@ -57,6 +62,7 @@ def parsed_span(match):
     return start, end if end > start else end + 1440
 
 
+# 요일별 영업시간 문자열 분석
 def parse_schedule(text):
     if OFF.search(text):
         return Schedule(())
@@ -86,6 +92,7 @@ def parse_schedule(text):
     return Schedule(tuple(spans), tuple(breaks), tuple(orders))
 
 
+# 등록된 영업시간 정보 조회
 def registered_hours(text, day):
     target = DAYS[day.weekday()]
     weekly, dated = None, None
@@ -101,6 +108,7 @@ def registered_hours(text, day):
     return parse_schedule(value) if value else None
 
 
+# 요청 시각에 적용할 영업 구간 선택
 def active_hours(text, now):
     minute = now.hour * 60 + now.minute
     for shift in (0, 1):

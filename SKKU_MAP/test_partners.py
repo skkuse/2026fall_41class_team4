@@ -6,10 +6,12 @@ from visitor_service import search
 
 
 class PartnerTests(unittest.TestCase):
+    # 제휴 데이터 테스트 준비
     def setUp(self):
         self.db = open_database()
         self.addCleanup(self.db.close)
 
+    # 혜택과 유의사항 누락 검사
     def test_all_offers_and_conditions(self):
         partners = [p for p in restaurant_places(self.db) if p.get("partner")]
         self.assertEqual(len(partners), 33)
@@ -21,6 +23,7 @@ class PartnerTests(unittest.TestCase):
                 for key in ("benefit", "conditions", "warning"):
                     self.assertIn(offer[key], result["answer"]["text"])
 
+    # 제휴 조건별 필터 검증
     @patch("visitor_service.ai_status", return_value={"available": True})
     @patch("visitor_service.interpret_question", return_value={"scope":"restaurant","catalog":{"operation":"partner"}})
     def test_partner_filters(self, interpret, status):
@@ -35,6 +38,7 @@ class PartnerTests(unittest.TestCase):
                     self.assertTrue(all(p.get("partner") for p in result["places"]))
         self.assertEqual(interpret.call_count, 8)
 
+    # 신규 업체 메뉴·시간·이름 검증
     def test_new_store_menus_hours_and_names(self):
         for rid, name, count in [(419,"사루야",9),(420,"파치",24),(421,"더 브로",37),
                                  (422,"다또케이크",8),(423,"1972재개발구역",46),
@@ -51,6 +55,7 @@ class PartnerTests(unittest.TestCase):
                         self.assertIn(place["operating_hours"], result["answer"]["text"])
         self.assertIn("25,000원부터", search(self.db, dict(q="사루야 메뉴"))["answer"]["text"])
 
+    # 영업시간과 위치 검증
     def test_store_hours_and_location(self):
         from datetime import datetime
         from restaurant_hours import active_hours, registered_hours
@@ -74,6 +79,7 @@ class PartnerTests(unittest.TestCase):
         self.assertFalse(active_hours(hours(422), datetime(2026,12,20,14)))
         self.assertFalse(active_hours(hours(419), datetime(2026,12,11,12)))
 
+    # 재조사한 제휴 정보 검증
     def test_partner_recheck(self):
         for q, expected in (("사루야 점심 운영 여부", "점심 운영 미확인"),
                             ("다또케이크 월요일에 열어?", "월(2026-12-14): 휴무"),

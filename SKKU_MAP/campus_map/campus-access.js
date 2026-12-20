@@ -8,6 +8,7 @@ const CampusAccess = (() => {
   const handrail = new Set(["33","40","53","83","21","22","23","25","26","27","72","05","48","32","51","61","62"]);
   const ramp = new Set([...restroom, ...elevator, ...handrail, "04","03","91","92"]);
 
+  // 건물 번호에 맞는 편의시설과 출처 설명
   function describe(number) {
     if (!ramp.has(number)) return "";
     return ["경사로", restroom.has(number) && "장애인 화장실",

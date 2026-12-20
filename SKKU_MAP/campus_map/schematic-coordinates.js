@@ -1,5 +1,6 @@
 "use strict";
 
+// 행렬과 굴곡 보정을 적용해 도면 점 변환
 function schematicPoint({matrix, bend}, [x, y]) {
   const [a, b, c, d, tx, ty] = matrix;
   let left = a * x + c * y + tx;

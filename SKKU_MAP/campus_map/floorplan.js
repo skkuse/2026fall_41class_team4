@@ -4,17 +4,21 @@ const FloorPlan = (() => {
   const ns = "http://www.w3.org/2000/svg";
   const verticalScale = 1013 / 1350;
   const colors = {entry: "#006765", stairs: "#45556f"};
+  // 좌표열을 SVG 점 형식으로 변환
   const points = coordinates => coordinates.map(pair => pair.join(",")).join(" ");
+  // SVG 요소와 속성 생성
   const svgElement = (name, attrs = {}, label) => {
     const node = document.createElementNS(ns, name);
     for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
     if (label) node.textContent = label;
     return node;
   };
+  // 다각형 요소 생성
   const polygon = (coordinates, fill, stroke, width, extra = {}) => svgElement("polygon", {
     points: points(coordinates), fill, stroke, "stroke-width": width, "stroke-linejoin": "round", ...extra
   });
 
+  // 점들을 감싸는 최소 영역 계산
   function bounds({crop, vector}) {
     const outlineX = vector.outline.map(([x]) => x);
     const outlineY = vector.outline.map(([, y]) => y);
@@ -26,6 +30,7 @@ const FloorPlan = (() => {
   }
 
   // Both wings use the same sign coordinates, even when only one is visible.
+  // E센터와 CNS센터의 개별·통합 도면 선택
   function centrePlan(building, floor, photo, both=false) {
     const pair=window.visitorFloorPlans?.[[87,floor,photo].join("/")]?.centres;
     if (!pair || ![87,88].includes(building)) return null;
@@ -45,9 +50,11 @@ const FloorPlan = (() => {
       plan.portals=["1F","2F"].includes(floor)?[[650,255],[650,385]]:[[650,343]];
     }
     return {building,floor,photo,schematic:plan,features:plan.features,
+      // 통합 도면의 경로 좌표 유지
       gridRoutes:ids.map(id=>({layout:{floor,building:id},move:xy=>xy}))};
   }
 
+  // 건물과 층 및 사진에 맞는 도면 결정
   function resolve(building, floor, photo, visitor = false) {
     if (visitor && (building===87 || building===88)) {
       const plan=centrePlan(building,floor,photo);
@@ -80,6 +87,7 @@ const FloorPlan = (() => {
     if (!schematic || !projection) return {...layout, features: annotated, projection: legacyProjection, reviewed};
 
     if (schematic.surveyed) {
+      // 도면 경로에 사용할 점 선택
       const routePoint = schematic.routePoints && (xy => schematic.routePoints[xy.join(",")]);
       return {...layout, schematic, projection, routePoint,
         features: [...schematic.features, ...schematic.surveyed]};
@@ -106,24 +114,28 @@ const FloorPlan = (() => {
     const full = {...layout, schematic, projection, features: [...schematic.features, ...otherFeatures]};
     if (!schematic.single) return full;
     const [left,top,right,bottom] = schematic.single.bounds;
+    // 지정한 점의 내부 포함 여부 검사
     const inside = ({point:[x,y]}) => x>=left && x<=right && y>=top && y<=bottom;
     const wingFeatures = full.features.filter(inside);
     return {...full, full, features:wingFeatures, schematic:{...schematic, ...schematic.single,
       features:schematic.features.filter(inside), partitions:[]}};
   }
 
+  // 도면 크기 확인
   function size(layout) {
     if (layout.schematic) return layout.schematic.size;
     if (layout.projection) return layout.projection.size;
     return layout.trace ? layout.trace.size : bounds(layout).slice(2);
   }
 
+  // 변환 행렬로 좌표 투영
   function project([x, y], matrix) {
     const [a, b, c, d, e, f, g, h, i] = matrix;
     const w = g * x + h * y + i;
     return [(a * x + b * y + c) / w, (d * x + e * y + f) / w];
   }
 
+  // 점 위치를 비율로 변환
   function toFraction(layout, point) {
     if (layout.projection) {
       const [x, y] = project(point, layout.projection.matrix), [width, height] = size(layout);
@@ -133,6 +145,7 @@ const FloorPlan = (() => {
     return [(point[0] - left) / width, (point[1] - top) / height];
   }
 
+  // 비율에서 실제 도면 위치 복원
   function fromFraction(layout, [x, y]) {
     if (layout.projection) {
       const [width, height] = size(layout);
@@ -142,12 +155,16 @@ const FloorPlan = (() => {
     return [left + x * width, top + y * height];
   }
 
+  // 도면 좌표계와 표시 영역 구성
   function stage(layout, legacyView, legacyScale) {
+    // 기존 도면의 좌표 유지
     if (!layout.projection) return {view: legacyView, yScale: legacyScale, unit: 1, point: pair => pair};
     return {view: [0, 0, ...size(layout)], yScale: 1, unit: 1.5,
+      // 보정 행렬로 점 위치 변환
       point: pair => project(pair, layout.projection.matrix)};
   }
 
+  // 사용할 도면의 우선순위 산정
   function preference(item) {
     if (item.schematic) {
       return (item.schematic.outline.length ? -3 : -1) - Math.min(.95, item.schematic.features.length / 120);
@@ -158,6 +175,7 @@ const FloorPlan = (() => {
       Math.min(.9, item.features.length / 60);
   }
 
+  // 호실 명칭과 글자 위치 구성
   function label(item, compact, yScale = verticalScale, unit = 1, fitWidth = Infinity) {
     const [x, y] = item.point;
     const fontSize = item.label ? Math.min(item.directory ? 25 : 18, item.label[2] / 1.32) : (compact ? 8.5 : 12) * unit;
@@ -173,8 +191,11 @@ const FloorPlan = (() => {
     item.name);
   }
 
+  // 호실 표시용 좌표계 결정
   function roomStage(layout) {
+    // 잘라낸 도면의 좌표 유지
     if (layout.schematic?.crop) return {view:layout.schematic.crop, yScale:1, unit:1.5, point:pair=>pair};
+    // 전체 도식의 좌표 유지
     if (layout.schematic) return {view: [0, 0, ...(layout.schematic.view_size || size(layout))], yScale: 1, unit: 1.5, point: pair => pair};
     const [left, top, width, height] = photoRegion(layout);
     const [svgWidth, svgHeight] = size(layout);
@@ -183,6 +204,7 @@ const FloorPlan = (() => {
   }
 
   // Use the middle wing's calibrated coordinates for all three crops of the same photograph.
+  // 연결되는 여러 동의 도면을 공통 좌표에 배치
   function linked(wings) {
     // Joint plans need the original shared perimeter and corridor geometry.
     wings = wings.map(w => w?.full || w);
@@ -191,6 +213,7 @@ const FloorPlan = (() => {
     const base = wings[1], first = base.building === 18;
     const outline = [], corridors = [], centerlines = [], exterior = [], features = [];
     const tags = [], rests = [], openings = [], wallLines = [];
+    // 기준 도면에 점 투영
     const projectBase = xy => schematicPoint(base.schematic, project(xy, base.projection.matrix));
     const transforms = wings.map(w => {
       const [a,b,c,d,e,f] = w.schematic.matrix;
@@ -216,6 +239,7 @@ const FloorPlan = (() => {
         const target=separate ? projectWing(mid) : i===0 ?
           [Math.min(...base.schematic.outline.flat().map(p=>p[0])),middle[1][1]] :
           [middle[0][0],Math.min(...base.schematic.outline.flat().map(p=>p[1]))];
+        // 기준점과 축척으로 동별 위치 보정
         transforms[i]=([x,y])=>[target[0]+sx*(x-anchor[0]),target[1]+sy*(y-anchor[1])];
       }
       transforms[1]=p=>p;
@@ -227,6 +251,7 @@ const FloorPlan = (() => {
         const x=w*.5, y=h*(i===0 ? .84 : .16), [u,v]=original([x,y]);
         const sx=(original([w,y])[0]-original([0,y])[0])/w;
         const sy=(original([x,h])[1]-original([x,0])[1])/h;
+        // 다른 동의 기준 위치와 축척 적용
         transforms[i]=([a,b])=>[u+(a-x)*sx,v+(b-y)*sy];
       }
       transforms[1]=p=>p;
@@ -236,10 +261,12 @@ const FloorPlan = (() => {
     const xs = coords.map(p=>p[0]), ys = coords.map(p=>p[1]);
     const left = Math.min(...xs)-42, top = Math.min(...ys)-64;
     const width = Math.max(...xs)-left+44, bottom = Math.max(...ys)-top;
+    // 통합 도면의 원점 이동
     const shift = ([x,y]) => [x-left,y-top];
     let height = bottom+62;
     for (const [i,w] of wings.entries()) {
       const wing = (first ? 21 : 25)+i;
+      // 동별 변환을 통합 좌표에 적용
       const map = xy => shift(transforms[i](xy));
       for (const [a,b,k] of w.schematic.openings || []) openings.push([map(a),map(b),k]);
       for (const line of w.schematic.wallLines || []) wallLines.push(line.map(map));
@@ -281,6 +308,7 @@ const FloorPlan = (() => {
       tags, openings, wallLines, matrix:base.schematic.matrix, bend:null};
     // Legacy routes use raw photo pixels. Project each vertex into the nearest
     // rectified wing before applying exactly the same placement as its rooms.
+    // 경로점을 통합 도면에 맞춰 변환
     const routePoint = xy => {
       if (!first) return shift(projectBase(xy));
       let best=Infinity, result;
@@ -297,6 +325,7 @@ const FloorPlan = (() => {
       return result;
     };
     return {...base, schematic, features, wings, routePoint,
+      // 동별 격자 경로를 통합 좌표로 이동
       gridRoutes:wings.map((layout,i)=>({layout,move:xy=>shift(transforms[i](xy))}))};
   }
 
@@ -304,6 +333,7 @@ const FloorPlan = (() => {
   // Keep the published layout immutable when switching to the signs inside.
   // Place the stair landings on one axis. The two biotech wings already
   // share the same grid, including their diagonal corridor.
+  // 과학관과 연결 건물들의 도면 결합
   function scienceNetwork(wings) {
     if (wings.some(w=>!w?.schematic?.surveyed)) return null;
     const offsets={23:[956,1540,31],24:[758,1130,32],28:[137,545,51],49:[0,0,61],30:[0,0,62]};
@@ -315,6 +345,7 @@ const FloorPlan = (() => {
       wallLines:[],openings:[],partitions:[],unlocated:{},joins:[],
       tags:[[228,540,"61동"],[1050,119,"62동"]]};
     for(const w of wings){
+      // 건물별 오프셋 적용
       const [dx,dy,wing]=offsets[w.building], move=([x,y])=>[x+dx,y+dy];
       const s=w.schematic;
       routes.push({layout:w,move});
@@ -341,13 +372,17 @@ const FloorPlan = (() => {
     return {schematic:plan, features, wings, routes, floor:wings[0].floor};
   }
 
+  // 실내 보기용 180도 회전 도면 생성
   function indoorView(layout) {
     const plan = layout?.schematic;
     if (plan?.frame) return {...layout,indoor:true};
     if (!plan?.stack) return layout;
     const [width,height] = plan.size;
+    // 한 점을 중심 대칭으로 변환
     const turn = ([x,y,...rest]) => [width-x,height-y,...rest];
+    // 선의 모든 점 회전
     const line = points => points.map(turn);
+    // 호실 도형과 표시점 함께 회전
     const feature = item => ({...item,point:turn(item.point),shape:line(item.shape),
       ...(item.label ? {label:turn(item.label)} : {})});
     const features = plan.features.map(feature);
@@ -360,6 +395,7 @@ const FloorPlan = (() => {
   }
 
   // The photo, hit targets, registered paths and interior details share this transform.
+  // 표시 영역의 좌표 변환 계산
   function frameTransform(layout) {
     const f=layout?.schematic?.frame;
     if (!f) return "";
@@ -372,6 +408,7 @@ const FloorPlan = (() => {
     return `${rotation} translate(${f.dx} ${f.dy}) scale(${f.scale})${level}`.trim();
   }
 
+  // SVG에서 층별 도면 위치 보정
   function positionFloor(svg,layer,layout) {
     const frame=layout.schematic.frame;
     const angle=layout.indoor ? (frame.turn ? 0 : 180) : frame.turn;
@@ -411,6 +448,7 @@ const FloorPlan = (() => {
   }
 
 
+  // 실내 벽과 내부 구조 그리기
   function drawInterior(layer, detail) {
     const walls=svgElement("g", {"data-layer":"indoor-walls", "pointer-events":"none",
       fill:"none", stroke:"#344d56", "stroke-width":2.2, "stroke-linejoin":"round", "stroke-linecap":"round"});
@@ -495,8 +533,10 @@ const FloorPlan = (() => {
     [88, 14001993710, 343, 468, "E센터 서쪽 출입구", "개방 여부 현장 확인", false]
   ];
 
+  // 출입구와 통로 표시
   function drawAccess(layer, layout, select) {
     if (layout.floor !== "1F" || !layout.schematic || layout.schematic.directoryOnly) return;
+    // 별도 회전 없는 경로의 좌표 유지
     const parts = layout.routes || layout.gridRoutes || [{layout,move:layout.gridTurn || (p=>p)}];
     for (const {layout:part,move} of parts) {
       for (const [owner,node,x,y,name,detail,estimated] of accessNodes) {
@@ -524,9 +564,11 @@ const FloorPlan = (() => {
   }
 
   // Straighten only near-orthogonal wall runs. Retain intentional chamfers.
+  // 해당 층의 벽 선분 구성
   function levelWalls(line, level=0) {
     if (level) {
       const angle=level*Math.PI/180, c=Math.cos(angle), s=Math.sin(angle);
+      // 벽 선분 회전 함수 생성
       const turn=k=>([x,y])=>[x*c-k*y*s,k*x*s+y*c];
       return levelWalls(line.map(turn(1))).map(turn(-1));
     }
@@ -558,6 +600,7 @@ const FloorPlan = (() => {
     return points;
   }
 
+  // 호실 표시 레이어 구성
   function roomLayer(layout, title, select) {
     const {view, yScale, unit, point} = roomStage(layout);
     const svg = svgElement("svg", {class: "floor-drawing", viewBox: view.join(" "),
@@ -599,6 +642,7 @@ const FloorPlan = (() => {
         stroke: "#428496", "stroke-width": clean.features.length ? 2 : 4, "stroke-dasharray": "6 4"}));
     } else if (layout.reviewed?.outline.length) {
       const drawing = layout.reviewed;
+      // 선분 목록을 SVG 경로로 변환
       const path = (lines, close) => lines.map(line => "M" + line.map(point).map(pair => pair.join(" ")).join("L") + close).join("");
       layer.append(
         svgElement("path", {"data-layer": "spaces", d: path(drawing.outline, "Z"),
@@ -609,6 +653,7 @@ const FloorPlan = (() => {
       );
     }
     const occupied = [];
+    // 글자 영역과 배경 구성
     const textBox = (x, y, halfWidth, height) =>
       [x - halfWidth, y * yScale - height, x + halfWidth, y * yScale + height];
     const features = [...layout.features].sort((a,b) => Number(a.kind !== "room") - Number(b.kind !== "room") ||
@@ -708,11 +753,14 @@ const FloorPlan = (() => {
     return svg;
   }
 
+  // 클릭과 키보드로 선택 가능한 호실 구성
   function selectable(item, select) {
     const group = svgElement("g", {"data-feature": item.id, "data-kind": item.kind, tabindex: 0,
       role: "button", "aria-pressed": "false", "aria-label": item.name + (item.kind === "room" ? " 호실" : "")});
     group.append(svgElement("title", {}, item.entranceEvidence ? `${item.name} · ${item.entranceEvidence} 확인` : item.name));
+    // 클릭한 호실 선택
     group.onclick = () => select(item);
+    // 키보드로 호실 선택
     group.onkeydown = event => {
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
@@ -722,6 +770,7 @@ const FloorPlan = (() => {
     return group;
   }
 
+  // 서비스 구역 표시
   function drawServiceArea(group, item, point, unit, yScale) {
     const [x, y] = point(item.point);
     const style = {class: "room-area", "pointer-events": "fill"};
@@ -741,6 +790,7 @@ const FloorPlan = (() => {
     group.append(icon);
   }
 
+  // 화장실 기호 표시
   function drawRestroom(group, item, [x, y], unit) {
     const style = {class: "room-area", "pointer-events": "fill"};
     if (item.shape) group.append(polygon(item.shape, "#c7dff0", "#6388a2", unit, style));
@@ -754,6 +804,7 @@ const FloorPlan = (() => {
       "dominant-baseline": "central", "text-anchor": "middle", "pointer-events": "none"}, /^[남여]자/.test(item.name) ? item.name[0]+" WC" : "화장실"));
   }
 
+  // 도면과 선택 요소를 SVG로 그리기
   function draw(layout, title, select) {
     const {view, yScale, unit, point} = stage(layout, bounds(layout), verticalScale);
     const svg = svgElement("svg", {class: "floor-drawing", viewBox: view.join(" "), "aria-label": title});
@@ -789,12 +840,14 @@ const FloorPlan = (() => {
     return svg;
   }
 
+  // 원본 사진에서 대응 영역 계산
   function photoRegion(layout) {
     if (layout.trace) return layout.trace.region;
     const [x, y, width, height] = bounds(layout);
     return [x, y / verticalScale, width, height / verticalScale];
   }
 
+  // 표시 도면을 SVG로 직렬화
   function exportSvg(layout, title) {
     const svg = drawVector(layout, title, () => {});
     const [,,width,height] = svg.getAttribute("viewBox").split(" ").map(Number);
@@ -806,14 +859,17 @@ const FloorPlan = (() => {
     return new XMLSerializer().serializeToString(svg);
   }
 
+  // 구름다리 표시용 도면 요소 결합
   function bridge(parts) {
     if (parts.some(part=>!part)) return null;
     const features=parts.flatMap(part=>part.features);
     return {parts, features, schematic:{size:[1500,3100],features}};
   }
 
+  // 구름다리 도식 그리기
   function drawBridge(layout,title,select) {
     const svg=svgElement("svg",{class:"floor-drawing",viewBox:"0 0 1500 3100","aria-label":title});
+    // 통로 안내 글자 삽입
     const label=(x,y,text,n=48)=>svg.append(svgElement("text",{x,y,"font-size":n,
       "font-weight":750,fill:"#164f43","text-anchor":"middle"},text));
     for (const [i,part] of layout.parts.entries()) {
@@ -834,6 +890,7 @@ const FloorPlan = (() => {
     return svg;
   }
 
+  // 벡터 도면 그리기
   function drawVector(layout, title, select) {
     if (layout.parts) return drawBridge(layout,title,select);
     if (layout.schematic) return roomLayer(layout, title, select);
@@ -856,6 +913,7 @@ const FloorPlan = (() => {
     return base;
   }
 
+  // 도면 파일 내려받기
   function download(layout, name, title) {
     const source = exportSvg(layout, title);
     const link = document.createElement("a");
@@ -866,6 +924,7 @@ const FloorPlan = (() => {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  // 호실 크기에 맞춰 이름표 조정
   function fitRoomLabels(drawing) {
     for (const text of drawing.querySelectorAll("[data-label-width]")) {
       const matrix = text.getScreenCTM();
@@ -888,6 +947,7 @@ const FloorPlan = (() => {
     }
   }
 
+  // 층별 이동 경로를 도면에 표시
   function showRoute(drawing, layout, segments) {
 
     if (layout.parts) {
@@ -896,6 +956,7 @@ const FloorPlan = (() => {
     }
     drawing.querySelector(".floor-route")?.remove();
     const sources = layout.routes || (segments.some(s=>s.grid) && layout.gridRoutes) ||
+      // 좌표 변환이 필요 없는 경로의 원래 위치 유지
       [{layout,move:layout.gridTurn || (xy=>xy)}];
     const matching = sources.flatMap(({layout:part,move}) =>
       segments.filter(s=>s.floor===part.floor && (s.grid ? s.grid===part.building : s.photo===part.photo || s.photo===part.schematic?.routePhoto))
@@ -960,5 +1021,5 @@ const FloorPlan = (() => {
     drawing.append(layer);
   }
 
-  return {bridge, centrePlan, scienceNetwork, frameTransform, indoorView, linked, download, draw, drawVector, fitRoomLabels, fromFraction, preference, resolve, roomLayer, showRoute, size, toFraction};
+  return {bridge, centrePlan, scienceNetwork, frameTransform, indoorView, linked, download, draw, drawVector, fitRoomLabels, fromFraction, photoRegion, preference, resolve, roomLayer, showRoute, size, toFraction};
 })();

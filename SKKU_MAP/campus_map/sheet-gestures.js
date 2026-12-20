@@ -1,9 +1,11 @@
 "use strict";
 
+// 패널에 드래그 동작 등록
 function bindSheetGestures(handle, header, content, {current, heights, preview, settle}) {
   let gesture = null;
   let suppressClick = false;
 
+  // 시작 좌표와 패널 상태 저장
   function begin(event, source, id, level = current()) {
     if (level === null) return;
     gesture = {source, id, level, x: event.clientX, y: event.clientY, lastY: event.clientY,
@@ -11,6 +13,7 @@ function bindSheetGestures(handle, header, content, {current, heights, preview, 
     suppressClick = false;
   }
 
+  // 이동량을 패널 위치에 반영
   function move(event, source, id, preventDefault) {
     if (gesture?.source !== source || gesture.id !== id) return;
     const distance = gesture.y - event.clientY;
@@ -29,6 +32,7 @@ function bindSheetGestures(handle, header, content, {current, heights, preview, 
     preview(Math.max(stops[0], Math.min(stops[2], stops[gesture.level] + distance)));
   }
 
+  // 손을 뗀 위치에서 패널 단계 결정
   function end(source, id, cancelled = false) {
     if (gesture?.source !== source || gesture.id !== id) return;
     const {dragging, level, y, lastY, started} = gesture;

@@ -18,12 +18,14 @@ EXTRAS = re.compile(r"^(?:공기밥|공깃밥|흰밥|밥추가|햇반|사리|토
 DIET_LABEL = re.compile(r"글루텐프리|할랄|코셔")
 
 
+# 질문에서 선호하는 식사 유형 추출
 def preference(text, target):
     if target != "meal" and not MEAL_QUESTION.search(text):
         return ""
     return "rice" if RICE_QUESTION.search(text) else "meal"
 
 
+# 선호 조건에 따른 메뉴 우선순위 계산
 def priority(name, mode):
     if EXTRAS.search(name):
         return 0

@@ -40,6 +40,7 @@ class PreparedSearch:
     price_source: str | None = None
 
 
+# 문자와 공백을 검색 비교용으로 통일
 def normalize(text):
     """입력 문자열과 DB 검색용 필드를 같은 형태의 비교 문자열로 바꾼다.
 
@@ -51,6 +52,7 @@ def normalize(text):
     return re.sub(r'[^0-9a-z가-힣]', '', text.lower())
 
 
+# 원문을 검색 조건으로 분리
 def parse_query(text, kind):
     """검색 문장 `text`와 검색 종류 `kind`에서 `SearchQuery`를 만든다.
 
@@ -77,6 +79,7 @@ def parse_query(text, kind):
     return SearchQuery(kind, text.strip(), _query_terms(terms), price)
 
 
+# 검색어에서 비교 대상 단어 구성
 def _query_terms(terms: str) -> str:
     """장소 이름과 비교할 키에서 공통 검색 요청 문구를 지운다."""
     # 등록된 목적이나 분류가 문장 가운데 남도록 자주 쓰는 요청 문구를 제거한다.
@@ -89,6 +92,7 @@ def _query_terms(terms: str) -> str:
     return normalize(terms)
 
 
+# 메뉴 가격 상한 추출
 def parse_menu_budget(text: str) -> tuple[str, int | None]:
     """문장에 적힌 메뉴 예산 하나를 정수 원 단위 상한으로 해석한다."""
     matches = list(_MEAL_PRICE.finditer(text))
@@ -112,6 +116,7 @@ def parse_menu_budget(text: str) -> tuple[str, int | None]:
     return text[:match.start()] + ' ' + text[match.end():], price
 
 
+# 검색 종류와 조건을 검색 객체로 정리
 def prepare_search(text: str, kind: str, form: MealForm = MealForm()) -> PreparedSearch:
     """기존 검색은 유지하고 식사 시간 검색에서만 음식·가격 문장을 따로 만든다.
 
@@ -134,6 +139,7 @@ def prepare_search(text: str, kind: str, form: MealForm = MealForm()) -> Prepare
     return PreparedSearch(query, provider_text, intent.plan, price_source)
 
 
+# 가격과 키워드에 맞는 메뉴 선별
 def matching_menus(place, terms):
     """식당 `place`의 메뉴 목록에서 가격 비교에 사용할 부분 목록을 고른다.
 

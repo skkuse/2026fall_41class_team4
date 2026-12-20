@@ -34,11 +34,13 @@ FRAMES = {
 }
 
 
+# 기준점에 따라 도면 좌표 회전
 def rotate(x,y,angle):
     a = math.radians(angle)
     return x*math.cos(a)-y*math.sin(a), x*math.sin(a)+y*math.cos(a)
 
 
+# 도면 점을 지도 좌표로 변환
 def project(owner,plan,x,y):
     frame = plan.get("frame",{})
     w,h = plan.get("size",(0,0))
@@ -53,6 +55,7 @@ def project(owner,plan,x,y):
     return Point(x,-y)
 
 
+# 실내 경로 표시용 좌표 데이터 생성
 def generate(db):
     data = dict(db.execute("SELECT key,value FROM dataset"))
     graph = json.loads(data["indoor_plan_graph"])

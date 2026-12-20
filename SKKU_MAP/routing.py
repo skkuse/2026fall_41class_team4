@@ -21,11 +21,13 @@ class Step:
     end_building: int | None = None
     end_floor: str | None = None
 
+    # 반대 방향으로 이동할 간선 생성
     def reversed(self):
         return Step(self.end, self.start, self.distance, self.kind, self.name,
                     self.end_building, self.end_floor, self.start_building, self.start_floor)
 
 
+# 지정 시각의 일정 조건 확인
 def schedule_allows(rules, when):
     date = when.date().isoformat()
     return (rules["verified_on"] <= date <= rules["through"]
@@ -34,6 +36,7 @@ def schedule_allows(rules, when):
             and rules["open_hour"] <= when.hour < rules["close_hour"])
 
 
+# 실내 연결과 중복되지 않는 실외 간선 추출
 def outdoor_edges(conn, indoor_pairs=None):
     if indoor_pairs is None:
         indoor_pairs = {frozenset(row) for row in conn.execute("SELECT start_node,end_node FROM indoor_passages")}
@@ -42,6 +45,7 @@ def outdoor_edges(conn, indoor_pairs=None):
             yield a, b, distance
 
 
+# 명시적으로 제외한 접근 지점을 걸러내기
 def outdoor_approach(conn, building, node, closed):
     if (building, node) not in closed:
         return node
@@ -50,8 +54,10 @@ def outdoor_approach(conn, building, node, closed):
     return next((n for _,n in sorted(adjacent) if (building,n) not in closed), None)
 
 
+# 출입 상태로 사용 가능한 문과 제외할 노드 분리
 def entrance_state(conn, when=None):
     # Routing ignores opening calendars. Explicit closures remain exclusions.
+    # 개방시간표를 무시하고 허용된 상태인지 확인
     def is_open(status, key):
         return status in {"open", "public", "scheduled"}
 
@@ -67,6 +73,7 @@ def entrance_state(conn, when=None):
     return usable_doors, closed_nodes, is_open
 
 
+# 우천 노출과 이동 비용을 비교해 다익스트라 탐색
 def find_route(conn, start_node, *, building_id=None, facility_id=None, target_node=None,
                preference="shortest", when=None, indoor_only=False, splits=None, plan=None, entrance_floor=None):
     """Choose a reachable entrance or indoor destination regardless of opening hours."""
@@ -78,6 +85,7 @@ def find_route(conn, start_node, *, building_id=None, facility_id=None, target_n
     if plan and not indoor_only and not plan.get("door_links"):
         raise ValueError("Plan nodes require checked doors")
     # Plan vertices are scoped to this search. No synthetic map coordinates.
+    # 임시 분할점이나 도면에 등록된 노드인지 확인
     def known(n):
         return n in splits or (plan and str(n) in plan["points"])
     if not known(start_node) and not conn.execute("SELECT 1 FROM nodes WHERE id=?", (start_node,)).fetchone():
@@ -118,6 +126,7 @@ def find_route(conn, start_node, *, building_id=None, facility_id=None, target_n
     """).fetchall()
     graph = defaultdict(list)
 
+    # 정방향과 역방향 간선을 함께 등록
     def join(step):
         graph[step.start].append(step)
         graph[step.end].append(step.reversed())
@@ -178,6 +187,7 @@ def find_route(conn, start_node, *, building_id=None, facility_id=None, target_n
     raise ValueError("No connected destination")
 
 
+# 직전 간선을 역추적하고 이동 순서와 거리 복원
 def route_result(node, destination, previous):
     steps = []
     while node in previous:

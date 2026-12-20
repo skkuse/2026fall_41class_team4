@@ -17,6 +17,7 @@ CLOSED = datetime(2026, 12, 5, 1, tzinfo=KST)
 
 
 class RouteTests(unittest.TestCase):
+    # 구름다리와 과학관 경로의 층과 접근로 검증
     def test_skybridge_and_science_routes_keep_their_floors_and_ground_approaches(self):
         with (closing(sqlite3.connect((DATA/"skku_map.sqlite3").as_uri()+"?mode=ro", uri=True)) as source,
               closing(sqlite3.connect(":memory:")) as db):
@@ -53,6 +54,7 @@ class RouteTests(unittest.TestCase):
                 self.assertGreater(opened["indoor_m"], 100)
                 self.assertEqual(closed, opened)
 
+    # 공학관 양방향 보행로 사용 검증
     def test_engineering_route_uses_registered_walkway_in_both_directions(self):
         with (closing(sqlite3.connect((DATA/"skku_map.sqlite3").as_uri()+"?mode=ro", uri=True)) as source,
               closing(sqlite3.connect(":memory:")) as db):
@@ -74,6 +76,7 @@ class RouteTests(unittest.TestCase):
             detour = find_route(db, south, target_node=rear)
             self.assertEqual(detour["indoor_m"], 0)
 
+    # 시간대별 도면 출입구와 호실 연결 검증
     def test_door_connected_floor_plans_reach_registered_rooms_at_all_hours(self):
         with (closing(sqlite3.connect((DATA/"skku_map.sqlite3").as_uri()+"?mode=ro", uri=True)) as source,
               closing(sqlite3.connect(":memory:")) as db):
@@ -97,6 +100,7 @@ class RouteTests(unittest.TestCase):
                     closed = find_route(db, start, facility_id=facility, when=CLOSED)
                     self.assertEqual(closed, open_route)
 
+    # 제2과학관 양쪽 출입구 선택 가능 여부 검증
     def test_both_entrances_of_natural_science_2_are_eligible(self):
         with closing(sqlite3.connect((DATA/"skku_map.sqlite3").as_uri()+"?mode=ro", uri=True)) as db:
             south, north = 14002081065, 837164120
@@ -107,6 +111,7 @@ class RouteTests(unittest.TestCase):
             for when in (AFTER_A,CLOSED):
                 self.assertEqual(find_route(db,north,building_id=24,when=when)["nodes"],[north])
 
+    # 건물 간 복도의 상시 양방향 이동 검증
     def test_cross_building_corridor_is_bidirectional_at_all_hours(self):
         with closing(sqlite3.connect((DATA/"skku_map.sqlite3").as_uri()+"?mode=ro", uri=True)) as db:
             south, north = 1076972648, 1076972670
@@ -120,6 +125,7 @@ class RouteTests(unittest.TestCase):
             future = datetime(2028, 1, 3, 12, tzinfo=KST)
             self.assertEqual(find_route(db,south,target_node=north,when=future)["nodes"],[south,north])
 
+    # 다른 층을 잇는 구름다리 경로와 우천 비용 검증
     def test_bridge_can_connect_different_buildings_and_floors(self):
         with closing(sqlite3.connect(":memory:")) as db:
             with closing(sqlite3.connect((DATA / "skku_map.sqlite3").as_uri() + "?mode=ro", uri=True)) as source:

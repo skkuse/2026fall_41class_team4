@@ -10,12 +10,14 @@ from urllib.parse import quote
 import xml.etree.ElementTree as ET
 
 
+# 두 위경도 사이의 구면 거리 계산
 def distance(a, b):
     lat1, lon1, lat2, lon2 = map(radians, (*a, *b))
     h = sin((lat2 - lat1) / 2)**2 + cos(lat1) * cos(lat2) * sin((lon2 - lon1) / 2)**2
     return 6371000 * 2 * asin(sqrt(min(1, h)))
 
 
+# 도로명 주소 비교 키 생성
 def road_key(address):
     if not re.match(r"^경기(?:도)?\s+수원시\s+장안구\s+", address):
         return None
@@ -23,6 +25,7 @@ def road_key(address):
     return m.groups() if m else None
 
 
+# OSM 데이터에서 주소 정보 수집
 def osm_addresses(path):
     root = ET.parse(path).getroot()
     points = {n.get("id"): (float(n.get("lat")), float(n.get("lon"))) for n in root.findall("node")}
@@ -47,6 +50,7 @@ def osm_addresses(path):
     return indexed
 
 
+# 주소가 일치하는 식당의 위치 반영
 def apply_address_matches(conn, path):
     indexed = osm_addresses(path)
     for key, address in conn.execute("""SELECT id,address FROM restaurants
@@ -64,6 +68,7 @@ def apply_address_matches(conn, path):
     apply_verified_addresses(conn, Path(__file__).with_name("restaurant_address_followups.csv"))
 
 
+# 검증한 주소 정보로 위치 갱신
 def apply_verified_addresses(conn, evidence):
     if not evidence.is_file():
         return
@@ -75,6 +80,7 @@ def apply_verified_addresses(conn, evidence):
                  row["observed_at"], row["source_id"], row["address"]))
 
 
+# 주소 비교 결과 파일 작성
 def write_report(db, output):
     with sqlite3.connect(db.resolve().as_uri()+"?mode=ro", uri=True) as conn, output.open(
             "w", encoding="utf-8-sig", newline="") as file:

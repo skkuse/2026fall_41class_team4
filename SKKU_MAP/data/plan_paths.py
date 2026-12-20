@@ -77,6 +77,7 @@ INDUSTRY = [
     [[(53,196),(592,196),(665,196),(665,268),(855,268),(855,382),(855,1018),(855,1115),(515,1115)]]]
 
 
+# 도면별 이동 기준축 결정
 def axes(wing, level, plan):
     if wing in ("36","37"):
         return [[tuple(xy) for xy in path] for path in plan["centerlines"]], plan["stairs"]
@@ -112,6 +113,7 @@ def axes(wing, level, plan):
                  for i in [0.5,*range(1,20),19.5]]],[(0,0),(0,-1)]
     raise ValueError(wing)
 
+# 층별 복도·계단과 건물 간 연결 등록
 def install(db, ids):
     plans=json.loads(SOURCE.read_text("utf8").split("=",1)[1].strip().rstrip(";"))
     science=json.loads(db.execute("SELECT value FROM dataset WHERE key='science_floors'").fetchone()[0])
@@ -120,7 +122,9 @@ def install(db, ids):
     levels={}
     cores=defaultdict(dict)
 
+    # 비용과 종류를 포함한 실내 간선 추가
     def add(a,b,cost,kind,title):
+        # 간선 끝점의 도면 위치 확인
         def location(n):
             return (points.get(n) or science["points"][str(n)])[:2]
         u,f=location(a)
@@ -195,6 +199,7 @@ def install(db, ids):
                      if p[:4]==[ids[wing],"1F",*target])
         add(levels[wing,-1][xy],landing,10,"stairs",wing+"동 지하 연결 계단")
 
+    # 동과 층 사이에 통로 간선 추가
     def link(w,f,x,v,g,y,cost=4,bridge=False):
         a,b=(min(levels[wing,k].items(),key=lambda z:math.dist(z[0],p))[1]
              for wing,k,p in [(w,f,x),(v,g,y)])

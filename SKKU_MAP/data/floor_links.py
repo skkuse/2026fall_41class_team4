@@ -16,6 +16,7 @@ DATASET_KEY = "indoor_segment_endpoints"
 INDUSTRY_SECOND_FLOOR_ENTRANCE = 95085001
 
 
+# 실외 출입구 등록
 def install_outdoor_entrances(conn, entrances, building_ids):
     for identifier, wing, node, floor, name, evidence in entrances:
         if not conn.execute("SELECT 1 FROM edges WHERE start_node=? OR end_node=?", (node, node)).fetchone():
@@ -27,6 +28,7 @@ def install_outdoor_entrances(conn, entrances, building_ids):
                      (identifier, building_ids[wing], node, floor, name, evidence))
 
 
+# 층별 연결 구간 등록
 def install(conn):
     data = json.loads(SOURCE.read_text(encoding="utf-8"))
     building_ids = dict(conn.execute("SELECT building_no,id FROM buildings"))
@@ -100,6 +102,7 @@ def install(conn):
     plan_paths.install(conn, building_ids)
 
 
+# 구간 양끝에 해당하는 건물과 층 확인
 def segment_endpoints(data, origin, destination):
     if origin != destination:
         start, end = str(origin), str(destination)

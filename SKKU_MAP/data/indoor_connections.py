@@ -35,6 +35,7 @@ ENGINEERING_ENTRANCE_SOURCE = ("학교 자산관리처 26동 1층 출입구 안�
                                "https://ice.skku.edu/ice/notice_grad.do?articleNo=208548&attachNo=178236&mode=download#page=2")
 
 
+# 공학관 구름다리 연결 정보 결정
 def engineering_bridge(origin_wings, destination_wings):
     if origin_wings <= ENGINEERING_SECOND and destination_wings <= ENGINEERING_FIRST:
         return "25동 2층 → 23동 3층"
@@ -43,6 +44,7 @@ def engineering_bridge(origin_wings, destination_wings):
     return ""
 
 
+# 건물 사이에 이용할 수 있는 통로 안내
 def passage_guide(origin, destination, level=None):
     """Return the ordered wings, floor sequence, and its supporting evidence."""
     pair = {origin, destination}

@@ -101,6 +101,7 @@ class MealEstimate:
     total_minutes: int
 
 
+# 좌표 범위와 숫자 유효성 검사
 def valid_point(latitude, longitude) -> Point | None:
     """자료 또는 GPS의 좌표 쌍을 확인한다. 불리언과 비유한 수, 범위 밖 수는 거부한다."""
     if (type(latitude) not in (int, float) or type(longitude) not in (int, float)
@@ -109,6 +110,7 @@ def valid_point(latitude, longitude) -> Point | None:
     return Point(latitude, longitude)
 
 
+# 식사 조건 입력을 검증해 검색 양식 생성
 def parse_meal_form(data) -> MealForm:
     """JSON 형태의 선택값을 좁힌다. 명시적 null, 형 변환과 추가 필드를 허용하지 않는다."""
     if not isinstance(data, dict) or data.keys() - {'origin', 'limit_minutes', 'legs', 'dining_minutes', 'max_price'}:
@@ -131,6 +133,7 @@ def parse_meal_form(data) -> MealForm:
     raise MealInputError('현재 위치를 다시 확인하거나 등록된 출발지를 선택하세요.')
 
 
+# 반복 URL 인코딩을 풀어 입력에 좌표가 들어 있는지 검사
 def coordinate_text(text: str) -> bool:
     """좌표 표현은 URL 인코딩이 여러 번 적용된 경우도 검사한다."""
     normalized = unicodedata.normalize('NFKC', text)
@@ -142,6 +145,7 @@ def coordinate_text(text: str) -> bool:
     return True
 
 
+# 문장에 명시한 값, 직접 입력, 앱 기본값 순서로 선택
 def _resolve_value(query, form, default):
     """이번 문장의 명시값, 직접 입력값, 앱 기본값 순으로 값과 출처를 반환한다."""
     if query is not None:
@@ -151,6 +155,7 @@ def _resolve_value(query, form, default):
     return default, 'default'
 
 
+# 식사 조건을 검색용으로 해석
 def interpret_meal(text: str, form: MealForm) -> MealIntent:
     """시간 표현을 상한과 식사 시간으로 나눈다.
 
@@ -229,6 +234,7 @@ def interpret_meal(text: str, form: MealForm) -> MealIntent:
     return MealIntent(' '.join(residual.split()).strip(' ,.!?·'), plan)
 
 
+# 구면 거리에서 이동 시간을 올림한 뒤 식사 시간 합산
 def estimate_meal(origin: Point, place: Point, plan: MealPlan) -> MealEstimate:
     """Haversine 편도 거리의 방향별 이동분을 한 번 올림하고 식사 시간을 더한다."""
     lat_a, lat_b = map(math.radians, (origin.latitude, place.latitude))
@@ -240,6 +246,7 @@ def estimate_meal(origin: Point, place: Point, plan: MealPlan) -> MealEstimate:
     return MealEstimate(distance, travel, travel + plan.dining_minutes)
 
 
+# 주어진 시간 안에 식사 가능한지 판단
 def in_time_budget(estimate: MealEstimate, plan: MealPlan) -> bool:
     """카드에 표시하는 총 분으로 이내·미만 경계를 비교한다."""
     if plan.limit_minutes is None:

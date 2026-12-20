@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 
+# 건물에 연결할 소개 문구 구성
 @lru_cache(maxsize=1)
 def building_introductions():
     path = Path(__file__).with_suffix(".json")

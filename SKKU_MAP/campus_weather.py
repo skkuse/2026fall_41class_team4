@@ -13,6 +13,7 @@ _lock = Lock()
 _cached = (0, "unavailable")
 
 
+# 강수·소나기 데이터를 조회하고 캐시 재사용
 def campus_rain():
     global _cached
     with _lock:

@@ -10,7 +10,7 @@ from queue import Empty, SimpleQueue
 from threading import BoundedSemaphore, Thread
 from time import monotonic
 
-CONFIG_PATH = Path(__file__).resolve().with_name("openai.local.json")
+CONFIG_PATH = Path(__file__).resolve().parent / ".private" / "openai.local.json"
 OPENAI_HOST = 'api.openai.com'
 OPENAI_PATH = '/v1/responses'
 CONFIG_LIMIT = 4096
@@ -30,6 +30,7 @@ class AIUnavailable(Exception):
     """호출자가 규칙 검색 안내에 사용할 공개 사유 코드만 지닌다."""
 
 
+# JSON 중복 키 검사
 def unique_object(pairs):
     """JSON 객체를 만들되 중복 키는 모호한 입력으로 거부한다."""
     data = dict(pairs)
@@ -38,6 +39,7 @@ def unique_object(pairs):
     return data
 
 
+# AI 설정 파일 읽기
 def read_ai_config(path: Path = CONFIG_PATH) -> AISettings | None:
     """정해진 로컬 JSON을 읽는다. 파일 또는 키가 없으면 미설정으로 처리한다.
 
@@ -64,6 +66,7 @@ def read_ai_config(path: Path = CONFIG_PATH) -> AISettings | None:
         raise AIUnavailable('config_error') from None
 
 
+# AI 사용 가능 여부 확인
 def ai_status(path: Path = CONFIG_PATH):
     """로컬 설정의 준비 여부만 반환한다. 키의 유효성을 확인하는 외부 요청은 없다."""
     try:
@@ -73,6 +76,7 @@ def ai_status(path: Path = CONFIG_PATH):
     return {'available': ready, 'reason': 'ready' if ready else 'unconfigured'}
 
 
+# 요청 마감까지 남은 시간 계산
 def remaining_time(deadline):
     """현재 호출에 남은 초를 구하며 예산이 끝났으면 추가 네트워크 작업을 중단한다."""
     seconds = deadline - monotonic()
@@ -81,6 +85,7 @@ def remaining_time(deadline):
     return seconds
 
 
+# Responses API에 요청 전송
 def send_responses(parameters, settings, deadline):
     """검증된 HTTPS로 Responses API에 한 번 요청하고 제한된 응답 바이트를 받는다.
 
@@ -126,6 +131,7 @@ def send_responses(parameters, settings, deadline):
         connection.close()
 
 
+# 응답에서 구조화된 조건 추출
 def response_conditions(body):
     """완료 상태의 메시지 본문에서 유일한 output_text의 JSON 객체를 찾는다.
 
@@ -155,6 +161,7 @@ def response_conditions(body):
     return json.loads(texts[0], object_pairs_hook=unique_object)
 
 
+# 모델 응답 대기 시간 제한
 def bounded_responses(send, time_budget):
     """검색 요청당 한 번 분석한다. 대기열 없이 최대 두 건의 외부 호출만 실행한다.
 
@@ -167,6 +174,7 @@ def bounded_responses(send, time_budget):
     result = SimpleQueue()
     deadline = monotonic() + time_budget
 
+    # 별도 스레드에서 요청 실행
     def run():
         """작업자와 요청 스레드 사이에는 응답 바이트 또는 공개 실패 코드만 전달한다."""
         try:

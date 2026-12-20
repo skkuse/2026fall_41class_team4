@@ -19,12 +19,14 @@ class LoopbackHTTPServer(ThreadingHTTPServer):
     # SO_REUSEADDR를 동시에 설정할 수 없으므로 상위 클래스의 주소 재사용을 막는다.
     allow_reuse_address = sys.platform != 'win32'
 
+    # 로컬 서버의 수신 주소 바인딩
     def server_bind(self):
         """listen 전에 Windows 소켓에 배타 옵션을 적용해 두 번째 실행을 거부한다."""
         if sys.platform == 'win32':
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
 
+    # 처리한 연결의 소켓 정리
     def shutdown_request(self, request):
         """응답 EOF를 먼저 전달하고 상대의 종료를 제한된 시간 기다린 뒤 소켓을 닫는다.
 

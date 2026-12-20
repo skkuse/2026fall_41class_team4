@@ -25,14 +25,17 @@ REGISTERED = "등록 자료 기준입니다. 임시 휴무나 당일 운영 변�
 SCHEDULE_SOURCE = {"title": "학교 자과캠 식단·배식 안내", "url": "https://www.skku.edu/skku/campus/support/welfare_11_1.do"}
 
 
+# 가격 비교에 쓸 이름의 문자 폭과 대소문자 및 공백 통일
 def price_name(value):
     return "".join(unicodedata.normalize("NFKC", value).casefold().split())
 
 
+# 등록되었지만 가격 미확인인 항목 식별
 def known_unconfirmed_price(menu, place):
     return (place["name"], price_name(menu["name"]), menu["price"]) == ("짱식당", "보쌈1인정식", 800)
 
 
+# 실제 지불 가격으로 비교할 수 있는 판매 메뉴 반환
 def sale_menu(menu, place, normalize=price_name, *, meal_only=False):
     """Return a comparable menu with the amount a visitor can actually pay."""
     name = normalize(menu["name"])
@@ -55,6 +58,7 @@ def sale_menu(menu, place, normalize=price_name, *, meal_only=False):
     return menu
 
 
+# 층수를 읽기 쉬운 문자열로 변환
 def floor_label(place):
     match = LOCATION.search(place.get("address") or "")
     if not match:
@@ -62,6 +66,7 @@ def floor_label(place):
     return ("지하 " if match["basement"] else "") + match["floor"] + "층"
 
 
+# 문장에 적힌 시각 추출
 def words_at(raw):
     match = CLOCK_WORD.search(raw)
     if not match:
@@ -113,6 +118,7 @@ CATALOG_SCHEMA = {
 }
 
 
+# 모델의 집계 조건을 검색 객체로 변환
 def model_catalog_query(value, price):
     if value is None:
         return None
@@ -136,6 +142,7 @@ def model_catalog_query(value, price):
     return CatalogQuery(**{**value,"weekdays":tuple(weekdays),"price":price})
 
 
+# 교내와 교외 식당 요구 구분
 def restaurant_scope(raw):
     if re.search(r"교외|학교(?:근처|주변|밖|앞)|캠퍼스(?:근처|주변|밖|앞)|자과캠(?:근처|주변|밖|앞)", raw):
         return "outside"
@@ -154,6 +161,7 @@ def restaurant_scope(raw):
     return "all"
 
 
+# 현재 질문과 직전 질문에서 집계 조건 추출
 def catalog_query(text, previous, normalize, parse_budget):
     raw = normalize(text)
     previous = normalize(previous or "")
@@ -250,6 +258,7 @@ def catalog_query(text, previous, normalize, parse_budget):
                         landmark=gate[0] if gate else "")
 
 
+# 직접 해석한 조건과 모델 조건 조정
 def resolve_catalog_query(text, previous, normalize, parse_budget, intent):
     """Keep explicit catalog operations and constraints when the model disagrees."""
     query = catalog_query(text, previous, normalize, parse_budget)
@@ -262,6 +271,7 @@ def resolve_catalog_query(text, previous, normalize, parse_budget, intent):
     return None, "registered-rules"
 
 
+# 분류와 질의 범위에 맞는 장소 순회
 def scope_places(places, query, category):
     for place in places:
         name, kind = place["name"], place["category"]
@@ -285,6 +295,7 @@ def scope_places(places, query, category):
         yield place
 
 
+# 식당의 교내외 범위 일치 검사
 def restaurant_in_scope(place, scope):
     if scope == "outside":
         return not place["is_on_campus"]
@@ -303,6 +314,7 @@ def restaurant_in_scope(place, scope):
     return True
 
 
+# 영업 일정 표시 문구 생성
 def schedule_text(schedule):
     if schedule is None:
         return "정보 없음"
@@ -316,12 +328,14 @@ def schedule_text(schedule):
     return value
 
 
+# 질문에 포함된 요일 추출
 def weekdays_from(now, weekdays):
     # Compare each next occurrence. The exact-date exception, when present, wins.
     return [now.date()+timedelta(days=offset) for offset in range(7)
             if not weekdays or (now.weekday()+offset)%7 in weekdays]
 
 
+# 안내 문장과 표와 장소 목록 조립
 def answer_data(text, places=(), columns=(), rows=(), sources=(), *, place_limit=None):
     ordered = list(places)
     chosen = ordered[:place_limit] if place_limit is not None else ordered
@@ -333,6 +347,7 @@ def answer_data(text, places=(), columns=(), rows=(), sources=(), *, place_limit
     return chosen, answer
 
 
+# 지정한 시점의 영업 상태 분석
 def analyze_schedule(places, query, now):
     op = query.operation
     schedules = [(place, [(day, registered_hours(place.get("operating_hours"), day))
@@ -450,6 +465,7 @@ def analyze_schedule(places, query, now):
     return answer_data(summary + REGISTERED, results, columns, rows, source)
 
 
+# 질문 유형에 따라 집계 답변 생성
 def catalog_answer(places, query, now, normalize, canonical_dish, origin, *, origin_name="", category="", location=None):
     op = query.operation
     places = list(scope_places(places, query, category))
@@ -497,9 +513,11 @@ def catalog_answer(places, query, now, normalize, canonical_dish, origin, *, ori
         return answer_data(summary, rows, ("층","식당","종류"),
                            ([floor_label(p),p["name"],p["category"]] for p in rows))
 
+    # 기준점에서 장소까지의 거리 계산
     def from_point(place, point):
         return distance(point, (place["latitude"], place["longitude"])) if point and place["latitude"] is not None else float("inf")
 
+    # 주변 장소를 거리 기준으로 비교
     def nearby(pl, point):
         return sorted((p for p in pl if from_point(p, point) < float("inf")),
                       key=lambda p: (from_point(p, point), p["name"], p["id"]))

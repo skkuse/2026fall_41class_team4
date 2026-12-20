@@ -13,6 +13,7 @@ document.getElementById("gps-environment").textContent = locationAvailable
   : "위치 권한을 요청할 수 없는 환경입니다. 브라우저에서 인증서가 유효한 HTTPS 주소를 열어 주세요.";
 readButton.disabled = !locationAvailable;
 
+// 기기에서 현재 위치 읽기
 readButton.onclick = async () => {
   sample = null;
   readButton.disabled = routeButton.disabled = true;
@@ -32,6 +33,7 @@ readButton.onclick = async () => {
   }
 };
 
+// 테스트 API 호출
 async function request(path, options) {
   const response = await fetch("api/" + path, {...options, signal:AbortSignal.timeout(8000)});
   const data = await response.json();
@@ -39,6 +41,7 @@ async function request(path, options) {
   return data;
 }
 
+// 현재 위치 기준 경로 시험
 routeButton.onclick = async () => {
   if (!sample) return;
   readButton.disabled = routeButton.disabled = true;

@@ -85,6 +85,7 @@ GROUND_EXTRA = {
 STAIR_METRES = 10.0
 
 
+# 좌표를 통로 선분에 투영
 def project(xy, a, b):
     dx,dy=b[0]-a[0],b[1]-a[1]
     t=min(1,max(0,((xy[0]-a[0])*dx+(xy[1]-a[1])*dy)/(dx*dx+dy*dy)))
@@ -92,16 +93,19 @@ def project(xy, a, b):
     return math.dist(xy,point),t,point
 
 
+# 과학관 실내 경로 데이터 설치
 def install(db, ids):
     specs={a[0]:a[1:] for a in LANDINGS}
     points, geo, grid, defaults = {}, {}, {}, {}
     evidence="31·32·51·61·62동 층별 피난도와 안내판의 계단·복도 축 및 기존 1층 좌표 대조. 거리 추정."
+    # 층별 노드 식별자 결정
     def node(key,floor):
         if floor==1 and key in GROUND:
             return GROUND[key]
         if floor==3 and key>=90000000:
             return key
         return 96300000 + floor*1000 + list(specs).index(key)
+    # 지점의 도면 좌표와 지도 좌표 등록
     def record(n,wing,floor,x,y,lat,lon,title):
         points[n]=[ids[str(wing)],f"{floor}F",x,y,title]
         geo[n]=(lat,lon)
@@ -125,6 +129,7 @@ def install(db, ids):
         lat,lon=db.execute("SELECT latitude,longitude FROM nodes WHERE id=?",(n,)).fetchone()
         record(n,wing,1,x,y,lat,lon,f"{wing}동 1층 복도")
     index=0
+    # 과학관 이동 지점 사이 간선 추가
     def connect(a,b):
         nonlocal index
         index+=1

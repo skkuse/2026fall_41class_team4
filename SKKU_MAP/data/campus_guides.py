@@ -43,6 +43,7 @@ LIBRARY_TOUR_KEYS = ("library-entry", "library-computing", "library-book-lounge"
                      "library-cinema", "group-study-room", "library-creation", "library-borrowing")
 
 
+# 학술정보관 질문에 대응하는 안내 키 선택
 def library_guide_key(text):
     if OTHER_CAMPUS.search(text):
         return ""
@@ -68,6 +69,7 @@ def library_guide_key(text):
     return ""
 
 
+# 안내 자료를 DB에 등록
 def install(conn):
     conn.execute("""CREATE TABLE IF NOT EXISTS campus_guides (
         guide_key TEXT PRIMARY KEY, title TEXT NOT NULL, answer TEXT NOT NULL,
@@ -113,6 +115,7 @@ def install(conn):
     return len(entries)
 
 
+# 질문을 교내 안내 키와 연결
 def guide_key(text):
     online = re.search(r"줌|zoom|webex|웨벡스|화상(?:수업|강의|회의|면접)|(?:온라인|비대면)(?:수업|강의|회의|면접)|인강", text)
     if (online and not OTHER_CAMPUS.search(text)
@@ -160,6 +163,7 @@ def guide_key(text):
     return ""
 
 
+# AI가 선택할 수 있는 등록 용도 목록 생성
 def purpose_guide_choices(conn, include_study):
     if not conn.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='campus_guides'").fetchone():
         return []
@@ -170,6 +174,7 @@ def purpose_guide_choices(conn, include_study):
             conn.execute("SELECT guide_key,title FROM campus_guides ORDER BY guide_key") if key in purposes]
 
 
+# 안내 키로 세부 정보 조회
 def get_guide(conn, key):
     if not conn.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='campus_guides'").fetchone():
         return None

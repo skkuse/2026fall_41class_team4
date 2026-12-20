@@ -11,6 +11,7 @@ SCHEDULE = "indoor_opening_hours"
 FLOOR = "1F"
 
 
+# 기존 보행망에 도면상 경로 선분 연결
 def install(conn):
     geometry = []
     for plan in json.loads(SOURCE.read_text(encoding="utf-8")):

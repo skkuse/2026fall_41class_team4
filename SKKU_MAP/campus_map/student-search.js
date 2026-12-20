@@ -86,6 +86,7 @@ const StudentSearch = (() => {
       ["27", "48"], [["학교 편의시설 복사실 안내", "https://www.skku.edu/skku_bak/campus/support/welfare_02.do"]], /1공|제1공학관/],
   ];
 
+  // 화면에 표시할 답변 객체 구성
   function answer(text, places, sources = [], options = {}) {
     const cards = places.filter(Boolean);
     return {
@@ -95,6 +96,7 @@ const StudentSearch = (() => {
     };
   }
 
+  // 지정 층의 화장실 검색
   function findFloorRestrooms(question, byNumber) {
     if (!/화장실/.test(question) || !/도면|층별/.test(question) || /장애인|휠체어/.test(question)) return null;
     const building = byNumber.get(question.match(/(?:^|\D)(\d{2})동/)?.[1]);
@@ -108,6 +110,7 @@ const StudentSearch = (() => {
       {floorView: {building, floor, feature: "restroom"}});
   }
 
+  // 도면에서 호실 번호 검색
   function findFloorRoom(question) {
     if (!/도면|층별/.test(question)) return null;
     const numbers = new Set(question.match(/(?<![\da-z])(?:\d{2}b\d{2,4}|\d{5,})[a-z]?(?![\da-z])/g));
@@ -126,6 +129,7 @@ const StudentSearch = (() => {
     return answer(message, [place], [], plan ? {floorView: {place}} : {});
   }
 
+  // 우산 대여 시간 안내
   function umbrellaHours() {
     const parts = new Intl.DateTimeFormat("ko-KR", {timeZone: "Asia/Seoul", weekday: "short",
       hour: "2-digit", minute: "2-digit", hourCycle: "h23"}).formatToParts(new Date());
@@ -135,6 +139,7 @@ const StudentSearch = (() => {
     return " 한국시간 " + weekday + "요일 " + hour + ":" + minute + " 기준 " + comparison;
   }
 
+  // 출발지와 도착지로 쓸 장소 찾기
   function routePlaces(fragment, byNumber) {
     const number = fragment.match(/(?:^|\D)(\d{2})동/)?.[1];
     if (number) return [byNumber.get(number)].filter(Boolean);
@@ -146,6 +151,7 @@ const StudentSearch = (() => {
     return matches.filter(match => length && match.length === length).map(match => match.place);
   }
 
+  // 질문이 도보 길안내인지 판별
   function walkingQuestion(question, byNumber) {
     if (/휠체어|계단|경사로|엘리베이터|승강기|셔틀|식당|먹고|점심/.test(question)) return null;
     const parts = question.replace(/^(?:지금|비오는데|비가오는데)+/, "").match(/^(.+?)(?:에서|인데)(.+)$/);
@@ -169,6 +175,7 @@ const StudentSearch = (() => {
     return answer(message, destinations, [], {namedRoute: {origins, destinations, preference: rain ? "rain" : "shortest"}});
   }
 
+  // 식사 관련 시각 해석
   function mealClock(text) {
     const match = text.match(/(?:^|[^\d])(?:(오전|오후|저녁|아침|밤)\s*)?(\d{1,2})(?:\s*시(?:\s*(\d{1,2})\s*분|\s*(반))?|:(\d{2}))/);
     if (!match) return /지금|현재/.test(text) ? "now" : null;
@@ -181,6 +188,7 @@ const StudentSearch = (() => {
     return [hour, minute].map(value => String(value).padStart(2, "0")).join(":");
   }
 
+  // 교내 학식 질문 처리
   function campusMeal(text, question, byNumber) {
     const named = cafeterias.filter(item => item.alias.test(question));
     const direct = /식단|메뉴|뭐나와|뭐먹|추천/.test(question);
@@ -211,6 +219,7 @@ const StudentSearch = (() => {
       {cafeteria:{requests, at, recommend, budget}});
   }
 
+  // 지원하는 질문 유형별로 로컬 답변 조회
   function lookup(text, byNumber) {
     const question = normalize(text);
     const menu = campusMeal(text, question, byNumber);
@@ -262,6 +271,7 @@ const StudentSearch = (() => {
     return answer(message + schedule, ids.map(id => byNumber.get(id) || facilityRows.find(place => place.room === id)), sources);
   }
 
+  // 식사 출발지 후보 수집
   function mealOrigins(text, byNumber) {
     const match = text.normalize("NFKC").match(/(?:(?:제\s*)?[12]\s*)?공학관(?:\s*\d{2}\s*동)?\s*에서|[12]\s*공\s*에서/);
     if (!match || !/먹고.*(?:돌아|갈|올)|먹을|식당|점심|저녁|한\s*끼|원\s*(?:안|이하|미만)/.test(text)

@@ -4,6 +4,7 @@ import gzip
 import re
 
 
+# 클라이언트가 지원하는 방식으로 본문 압축
 def response_body(body, accept_encoding=''):
     """본문 바이트와 길이·협상 헤더를 반환한다. gzip 금지와 identity 기본을 지킨다.
 

@@ -10,6 +10,7 @@ SOURCE = Path(__file__).with_name("partners.json")
 CHECKED = "2026-12-11"
 
 
+# 제휴점별 상세 정보 반영
 def install_details(db, rid, ref, store):
     db.execute("""UPDATE restaurants SET address=?, description=?, phone=coalesce(?,phone),
                operating_hours=?, last_verified_at=? WHERE id=?""",
@@ -35,6 +36,7 @@ def install_details(db, rid, ref, store):
                    ON CONFLICT(source_id) DO UPDATE SET price=excluded.price""", (rid, title, price, key))
 
 
+# 제휴 데이터와 기존 업체 연결
 def install(db):
     raw = SOURCE.read_bytes()
     db.execute("""CREATE TABLE IF NOT EXISTS restaurant_partners(

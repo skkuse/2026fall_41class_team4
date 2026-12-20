@@ -7,6 +7,7 @@ from visitor_service import search, open_database
 
 
 class SearchConstraintTests(unittest.TestCase):
+    # 잘못된 모델 해석에도 매장과 교내 범위 유지 검증
     def test_store_and_campus_scope_with_misleading_intent(self):
         intent = dict(scope="restaurant", keyword="냉소바", target="menu", max_price=None,
                       limit_minutes=None, dining_minutes=None, legs=None,
@@ -16,6 +17,7 @@ class SearchConstraintTests(unittest.TestCase):
               patch("visitor_service.ai_status", return_value={"available":True}),
               patch("visitor_service.interpret_question", return_value=intent),
               patch("visitor_service.review_compound_result", side_effect=lambda result, enabled: result)):
+            # 범위 조건 검색 실행
             def ask(q):
                 return search(db, {"kind":"restaurant", "q":q, "use_ai":True})
             result = ask("백소정 수원천천점에서 냉소바 파는지 메뉴와 주소 같이 확인해 줄래?")
@@ -26,8 +28,10 @@ class SearchConstraintTests(unittest.TestCase):
             self.assertIn("교내", ask(q)["answer"]["text"])
             self.assertFalse(ask("교외 "+q)["places"])
 
+    # 명시한 식사 조건과 비교 표현 검증
     def test_explicit_meal_constraints_and_comparison(self):
         with closing(open_database()) as db:
+            # 식사 질문 실행
             def meal(q):
                 return search(db, {"kind":"restaurant", "q":q})
             impossible = meal("왕복 1분 안에 식사 20분까지 마칠 수 있는 만 원 이하 국수집 있어?")
@@ -40,6 +44,7 @@ class SearchConstraintTests(unittest.TestCase):
             place = search(db, {"q":"26동 여학생 휴게실이 남학생 휴게실과 같은 층인가요? 정확한 층 알려주세요."})["places"][0]
             self.assertEqual((place["name"], place["floor"]), ("여학생휴게실","B1"))
 
+    # 잘못된 개수 입력 시 예산 보존 검증
     def test_invalid_optional_count_preserves_budget(self):
         from visitor_ai import interpret_question
         response = dict(scope="restaurant", target="menu", keyword="김밥", max_price=5000,
@@ -53,6 +58,7 @@ class SearchConstraintTests(unittest.TestCase):
             self.assertIsNone(intent["catalog"])
             self.assertEqual(intent["max_price"], 5000)
 
+    # 재시도 시 전체 제한 시간 공유 검증
     def test_retry_uses_one_deadline(self):
         from visitor_ai import interpret_question
         response = dict(scope="restaurant", target="meal", keyword="", max_price=8000,
@@ -64,6 +70,7 @@ class SearchConstraintTests(unittest.TestCase):
             self.assertEqual(send.call_count, 2)
             self.assertEqual(send.call_args_list[0].args[-1], send.call_args_list[1].args[-1])
 
+    # 복합 원화 표현 해석 검증
     def test_compound_won(self):
         from visitor_service import normalize_menu_prices
         self.assertEqual(normalize_menu_prices("팔천오백 원 이하"), "8500원 이하")
@@ -74,8 +81,10 @@ class SearchConstraintTests(unittest.TestCase):
             self.assertTrue(r["places"])
             self.assertTrue(all(m["price"] <= 3500 for p in r["places"] for m in p["matching_menu"]))
 
+    # 호실·투어·식사 문장 구별 검증
     def test_room_tour_and_meal_language(self):
         with closing(open_database()) as db:
+            # 유형별 질문 실행
             def ask(text, kind="facility"):
                 return search(db, {"kind":kind, "q":text})
             self.assertEqual(ask("32112B라고 들었는데 32112 뒤에 B 붙는 곳")["places"][0]["room"], "32112B")
@@ -86,6 +95,7 @@ class SearchConstraintTests(unittest.TestCase):
             self.assertEqual(result["analysis"]["meal"]["dining_minutes"], 15)
             self.assertFalse(result["places"])
 
+    # 한글 금액 경계값 검증
     def test_korean_won_boundaries(self):
         from visitor_service import normalize_menu_prices, parse_menu_budget
         for phrase, amount in [("만이천", 12000), ("만 이천", 12000), ("일만 이천", 12000),
@@ -98,6 +108,7 @@ class SearchConstraintTests(unittest.TestCase):
                     self.assertEqual(limit, amount - int(suffix in ("미만","아래")))
         self.assertEqual(normalize_menu_prices("21동에서 26동까지 15분"), "21동에서 26동까지 15분")
 
+    # 모델 반올림보다 사용자가 말한 금액 우선 검증
     def test_spoken_budget_overrides_model_rounding(self):
         intent = dict(scope="restaurant", target="menu", keyword="토마토파스타",
                       max_price=11999, dining_minutes=15, legs=2, limit_minutes=45)

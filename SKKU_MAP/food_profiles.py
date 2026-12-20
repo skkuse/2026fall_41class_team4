@@ -39,6 +39,7 @@ EXTRA_MENU = re.compile(r"추가|토핑\s*변경|지정.+주문\s*시")
 CAFE_DESSERT = re.compile(r"케이크|케익|타르트|쿠키|푸딩|빙수|아이스크림")
 
 
+# 질문의 메뉴 표현을 등록된 음식 유형과 대조
 def requested_profile(text):
     return next((profile for profile in PROFILES
                  if re.fullmatch(PREFIX + BUDGET + "(?:" + profile.requests + r")(?:을|를)?(?:좀)?"

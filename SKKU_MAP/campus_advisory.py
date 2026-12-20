@@ -79,6 +79,7 @@ SMOKING_AREAS = (
 )
 
 
+# 안내 문구와 장소를 검색 결과로 묶기
 def make_result(query, analysis, text, sources, places=(), columns=(), rows=()):
     places = list(places)
     answer = {"text": text, "sources": [{"title": title, "url": url} for title, url in sources],
@@ -89,6 +90,7 @@ def make_result(query, analysis, text, sources, places=(), columns=(), rows=()):
             "match_type": "exact", "places": places, "relaxed_conditions": [], "message": "", "answer": answer}
 
 
+# 정규 셔틀 시간표 구성
 def regular_rows(question, inbound, outbound, day):
     if day < TERM_START or day > TERM_END:
         return []
@@ -106,6 +108,7 @@ def regular_rows(question, inbound, outbound, day):
     ) if enabled]
 
 
+# 통학 셔틀 운행 정보 정리
 def commuter_rows(routes, station, inbound, outbound):
     rows = []
     for route in routes:
@@ -121,6 +124,7 @@ def commuter_rows(routes, station, inbound, outbound):
     return rows
 
 
+# 셔틀 질문별 승차 위치와 시간 안내
 def shuttle_answer(query, analysis, question, by_number, today):
     day = today + timedelta(days=1) if "내일" in question else today
     stations = dict.fromkeys(stop.removesuffix("역") for route in COMMUTER
@@ -201,6 +205,7 @@ def shuttle_answer(query, analysis, question, by_number, today):
                        ncenter if any(SUWON_STOP == stop for _, stop, _ in rows) else [], columns, rows)
 
 
+# 흡연구역 위치와 대체 장소 안내
 def smoking_answer(query, analysis, question, buildings, by_number, normalize):
     sources = [SMOKING_FAQ, SMOKING_MAP, N_CLOSURE]
     if re.search(r"인사캠|인문사회과학캠퍼스|명륜", question):
@@ -240,6 +245,7 @@ def smoking_answer(query, analysis, question, buildings, by_number, normalize):
                        [(area, detail) for area, detail, _ in rows])
 
 
+# 질문에 맞는 교통 또는 흡연 안내 선택
 def campus_advisory_result(db, query, analysis, normalize, *, today=None):
     question = normalize(query.text)
     smoking = re.search(r"흡연|담배.*피", question)

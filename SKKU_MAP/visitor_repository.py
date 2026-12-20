@@ -13,20 +13,24 @@ ROOT = Path(__file__).resolve().parent
 DATABASE = ROOT / "data" / "skku_map.sqlite3"
 
 
+# SQLite를 읽기 전용으로 열기
 def open_database(path=DATABASE):
     db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
     db.row_factory = sqlite3.Row
     return db
 
 
+# 조회 행을 딕셔너리 목록으로 변환
 def records(db, sql, params=()):
     return [dict(row) for row in db.execute(sql, params)]
 
 
+# 지정한 데이터 묶음 조회
 def dataset(db):
     return dict(db.execute("SELECT key,value FROM dataset"))
 
 
+# 지도에 표시할 캠퍼스 데이터 구성
 def campus_map(db):
     data = dataset(db)
     return {
@@ -37,6 +41,7 @@ def campus_map(db):
     }
 
 
+# 식당과 메뉴 및 제휴 정보 결합
 def restaurant_places(db, identifier=None):
     filter_sql, args = (" WHERE r.id=?", (identifier,)) if identifier is not None else ("", ())
     places = records(db, """SELECT r.*, l.latitude,l.longitude,l.match_method,l.source_url AS location_source,
@@ -57,6 +62,7 @@ def restaurant_places(db, identifier=None):
     return places
 
 
+# 건물과 소개 정보 구성
 def building_places(db):
     aliases = defaultdict(list)
     for key, alias in db.execute("SELECT building_id,alias FROM aliases"):
@@ -74,6 +80,7 @@ def building_places(db):
     return buildings
 
 
+# 교내 시설과 위치 정보 구성
 def facility_places(db):
     words = defaultdict(list)
     for key, keyword in db.execute("SELECT facility_id,keyword FROM facility_services"):
@@ -85,6 +92,7 @@ def facility_places(db):
     return building_places(db) + facilities
 
 
+# 식별자로 개별 장소 상세 조회
 def get_place(db, kind, identifier):
     if kind == "restaurant":
         return next(iter(restaurant_places(db, identifier)), None)

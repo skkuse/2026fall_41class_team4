@@ -16,6 +16,7 @@ from routing import outdoor_approach, entrance_state, find_route, outdoor_edges
 from visitor_repository import dataset
 
 
+# 좌표와 캠퍼스 경계 사이의 이격 거리 계산
 def boundary_offset(lat, lon, outline):
     """Distance to a closed boundary, or zero if the point is inside."""
     points = [((x - lon) * 111195 * math.cos(math.radians(lat)), (y - lat) * 111195) for x, y in outline]
@@ -30,6 +31,7 @@ def boundary_offset(lat, lon, outline):
     return 0 if inside else nearest
 
 
+# 경로의 방향과 구간을 보행 안내 문장으로 변환
 def walking_steps(edges):
     instructions = []
     heading = None
@@ -56,6 +58,7 @@ def walking_steps(edges):
     return instructions
 
 
+# 호실을 가까운 복도에 연결할 임시 지점 구성
 def floor_endpoints(network, request, positions, splits, sides=None):
     endpoints = []
     for side, owner in sides or (("origin", request["origin_building_id"]), ("destination", request["id"])):
@@ -108,7 +111,9 @@ def floor_endpoints(network, request, positions, splits, sides=None):
     return endpoints
 
 
+# 도면 경로를 층별 선분으로 분리
 def grid_segments(a, b):
+    # 한 구간의 도면 좌표열 구성
     def line(point, *coords, **props):
         return dict(grid=point[0], floor=point[1], points=coords, **props)
     if a[1] != b[1]:
@@ -141,6 +146,7 @@ INDOOR_DISPLAY = {int(n):tuple(point) for n,point in json.loads(
     Path(__file__).with_name("data").joinpath("indoor_display.json").read_text("utf8")).items()}
 
 
+# 층과 건물에 맞는 출입구를 복도에 연결
 def attach_doors(network, available, positions, splits, owners):
     points = network["points"]
     for key, (owner, x, y, a, b, t, xy) in DOOR_LINKS.items():
@@ -165,6 +171,7 @@ def attach_doors(network, available, positions, splits, owners):
     network["door_links"] = owners
 
 
+# GPS에서 도면 연결에 실패하면 호실 조건을 빼고 건물 경로 재시도
 def route(db, request, *, when=None):
     # A GPS fix cannot identify an indoor floor. Only resolve the destination.
     if request.get("mode") == "gps" and request.get("through_plan") is True and request.get("kind")=="building":
@@ -189,6 +196,7 @@ def route(db, request, *, when=None):
     return _route(db, request, when=when)
 
 
+# 출발·도착 지점 검증 후 탐색 결과를 지도와 도면용으로 조립
 def _route(db, request, *, when=None):
     kind, identifier = request.get("kind"), request.get("id")
     if kind not in {"building", "facility"} or type(identifier) is not int:
@@ -213,6 +221,7 @@ def _route(db, request, *, when=None):
     entrance_point = None
 
     available, closed, _ = entrance_state(db, when)
+    # 선택한 출입구가 해당 건물에 속하고 보행망에서 사용 가능한지 확인
     def public_entrance(building, entrance):
         row = db.execute("""SELECT node_id,name,floor FROM building_entrances
             WHERE building_id=? AND id=? AND access_status IN ('public','scheduled')""",

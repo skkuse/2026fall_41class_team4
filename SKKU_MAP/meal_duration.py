@@ -24,6 +24,7 @@ DINING_BEFORE = re.compile(r"먹(?:는|을)\s*데(?:에는|에|는|은)?\s*(\d+)
 DINING_AFTER = re.compile(r"(?<!\d)(\d+)\s*분\s+식사(?:까지|를|는|에)?(?![가-힣])")
 
 
+# 시간·분 표현을 분으로 환산
 def duration_minutes(match):
     hours = match["hours"]
     minutes = Decimal(KOREAN_HOURS.get(hours, hours)) * 60 + int(match["minutes"] or 0)
@@ -34,10 +35,12 @@ def duration_minutes(match):
     return int(minutes)
 
 
+# 여러 식사 시간 표현을 통일
 def normalize_meal_times(question, now=None):
     text = unicodedata.normalize("NFKC", question)
     text = KOREAN_MINUTES.sub(lambda m: f"{10 * KOREAN_DIGITS.get(m['tens'], 1) + KOREAN_DIGITS.get(m['ones'], 0)}분", text)
 
+    # 지정 시각까지 남은 분 계산
     def deadline_minutes(match):
         current = now or datetime.now(KST)
         hour = int(match["hour"])
@@ -64,6 +67,7 @@ def normalize_meal_times(question, now=None):
     return DEADLINE.sub(deadline_minutes, text)
 
 
+# 질문에서 이동 및 식사 시간 조건 분리
 def parse_time_fields(data):
     if not isinstance(data, dict):
         return data

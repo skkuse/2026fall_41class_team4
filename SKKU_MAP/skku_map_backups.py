@@ -9,6 +9,7 @@ import sys
 from tempfile import mkstemp
 
 
+# SQLite 스냅샷 파일 생성
 def snapshot_database(path, target, *, verify=False, validate=None):
     """Publish a new snapshot only after the staged copy passes its checks."""
     if target.exists():
@@ -33,6 +34,7 @@ def snapshot_database(path, target, *, verify=False, validate=None):
             staged.unlink(missing_ok=True)
 
 
+# 날짜별 중복 백업 방지
 def daily_snapshot(path, directory):
     directory.mkdir(parents=True, exist_ok=True)
     target = directory / (path.stem + "-" + date.today().isoformat() + ".sqlite3")

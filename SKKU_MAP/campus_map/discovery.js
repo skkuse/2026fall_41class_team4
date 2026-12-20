@@ -1,5 +1,6 @@
 "use strict";
 
+// ID로 HTML 요소 찾기
 const $ = id => document.getElementById(id);
 const campus = window.campusPlans;
 const {center, neighborhood, labels, facilities, restaurants, aliases,
@@ -13,15 +14,20 @@ for(const [level,source] of Object.entries(buildings.get(87)?.floors || {})) {
   buildings.get(88).floors[level]={label:source.label,plans:photos,
     rooms:[...new Map(rooms.map(r=>[r.room,{number:r.room,name:r.name}])).values()]};
 }
+// 검색 비교용 문자열 통일
 const normalize = value => String(value || "").normalize("NFKC").toLowerCase().replace(/\s+/g, "");
+// 이름 기준으로 장소 비교
 const byName = (a, b) => a.name.localeCompare(b.name, "ko");
+// 가격을 원 단위 문구로 변환
 const formatPrice = value => value.toLocaleString("ko") + "원";
+// 거리를 표시 단위로 변환
 const formatDistance = meters => meters < 1000 ? Math.round(meters) + "m" : (meters / 1000).toFixed(1) + "km";
 const pageSize = 45;
 const state = {mode: "facility", origin: center, originLabel: "삼성학술정보관", area: null, selected: null, serviceResults: null,
   query: "", limit: pageSize, category: "", budget: null, includeUnknown: false, resultsOpen: false,
   mealEstimates: null};
 
+// 텍스트와 CSS 클래스로 HTML 요소 생성
 function html(tag, text, className) {
   const node = document.createElement(tag);
   if (text) node.textContent = text;
@@ -29,6 +35,7 @@ function html(tag, text, className) {
   return node;
 }
 
+// 시설이 속한 건물 이름 확인
 function buildingName(building) {
   if (!building) return "";
   const suffix = building.number ? building.number + "동" : "";
@@ -36,10 +43,13 @@ function buildingName(building) {
   return suffix ? name + " " + suffix : name;
 }
 
+// 장소의 검색 대상 문자열 구성
 function searchable(value) { return normalize(value.join(" ")); }
+// 시설 검색 색인 구성
 function facilityIndex(building, fields) {
   return searchable([...fields, buildingName(building), ...(aliases[building?.id] || [])]);
 }
+// 프린트와 인쇄처럼 의미가 같은 검색 표현 통일
 const lookupWord = value => normalize(value).replace(/프린트/g, "인쇄")
   .replace(/돈까스|돈카츠/g, "돈가스").replace(/자장면/g, "짜장면")
   .replace(/남자휴게실/g, "남학생휴게실");
@@ -50,6 +60,7 @@ const facilityRows = facilities.map(place => {
     index: lookupWord(facilityIndex(building, [place.name, place.category, place.room, ...(place.keywords || [])]))};
 });
 const facilityKeys = new Set(facilityRows.map(row => row.building + "/" + row.floor + "/" + (row.room || "")));
+// 도면 호실을 검색 대상에 추가
 function addDrawingRoom(building, floor, code) {
   const key = building + "/" + floor + "/" + code;
   if (facilityKeys.has(key)) return;
@@ -98,6 +109,7 @@ $("origin").replaceChildren(new Option("삼성학술정보관", "default"), new 
   ...buildingRows.filter(place => place.number && place.number !== "48").map(place => new Option(place.name, place.id)));
 
 const map = L.map("discovery-map", {zoomControl: false, zoomSnap: .25, preferCanvas: false});
+// 좁은 지도 화면 여부 확인
 const narrowMap = () => map.getSize().x < 560;
 const foodPane = map.createPane("food-pins");
 map.createPane("campus-buildings").style.zIndex = "460";
@@ -120,6 +132,7 @@ const baseLayer = L.geoJSON({
   ...neighborhood,
   features: [...neighborhood.features].sort((a,b) =>
     layerOrder.indexOf(a.properties.kind) - layerOrder.indexOf(b.properties.kind))
+// 기본 지형에 적용할 스타일 선택
 }, {renderer: baseCanvas, interactive: false, style: feature => styles[feature.properties.kind]}).addTo(map);
 const campusRing = campus.boundary.map(([lon,lat]) => [lat,lon]);
 const campusEdge = L.polyline(campusRing, {renderer:baseCanvas, interactive:false, color:"#97ac9b", weight:1.1, opacity:.55}).addTo(map);
@@ -131,6 +144,7 @@ const compactStyles = {
   rail: {opacity: .42, weight: 1.15},
 };
 let mapDensity;
+// 화면 크기에 따른 지도 정보량 조정
 function updateMapDensity(force = false) {
   const narrow = narrowMap();
   const overview = narrow && map.getZoom() < 17.75;
@@ -139,6 +153,7 @@ function updateMapDensity(force = false) {
   mapDensity = density;
   $("discovery-map").dataset.density = density;
   const css = getComputedStyle($("discovery-map"));
+  // CSS에서 지도 레이어 색상 읽기
   const paint = name => css.getPropertyValue("--map-" + name).trim();
   const palette = Object.fromEntries(layerOrder.map(kind => [kind, paint(kind)]));
   campusEdge.setStyle({color:paint("boundary"), weight:narrow ? .8 : 1.1, opacity:narrow ? .55 : .7});
@@ -172,6 +187,7 @@ const majorBuildings = ["48", "03", "04", "05", "21", "26", "31", "32", "61", "3
 const labelMetric = document.createElement("canvas").getContext("2d");
 labelMetric.font = "700 11px system-ui, sans-serif";
 
+// 건물 이름표 배치
 function renderBuildingLabels() {
   buildingLabels.clearLayers();
   if ($("map-building-labels").getAttribute("aria-pressed") !== "true") return;
@@ -183,10 +199,12 @@ function renderBuildingLabels() {
   const limit = focused ? 1 : narrow ? (detailed ? 9 : 5) : Infinity;
   const candidates = buildingRows.filter(place => place.id === selected ||
     (!focused && (detailed ? place.number : prioritized.has(place.number))));
+  // 선택된 건물과 우선 표시 건물의 순서 결정
   const order = place => place.id === selected ? -1 : prioritized.has(place.number) ? majorBuildings.indexOf(place.number) : majorBuildings.length;
   candidates.sort((a, b) => order(a) - order(b));
   const placed = [];
   const gap = narrow ? 5 : 0;
+  // 다른 이름표와의 겹침 검사
   const collides = (box, other) => box[0]-gap < other[2] && other[0]-gap < box[2] && box[1]-gap < other[3] && other[1]-gap < box[3];
   for (const place of candidates) {
     if (placed.length >= limit) break;
@@ -215,6 +233,7 @@ const restaurantView = campusBounds.pad(.22);
 for (const place of foodRows) {
   if (place.point) restaurantView.extend(place.point);
 }
+// 캠퍼스 전체 범위로 지도 이동
 function wholeMap() {
   const food = state.mode === "restaurant";
   const view = food ? restaurantView : narrowMap() ? compactCampusView : campusView;
@@ -225,7 +244,9 @@ updateMapDensity();
 map.on("zoomend resize", updateMapDensity);
 map.on("moveend resize", renderBuildingLabels);
 
+// 장소와 검색어 일치 검사
 function matchesQuery(index, tokens) { return tokens.every(term => index.includes(term)); }
+// 식당과 메뉴 조건 일치 검사
 function matchesFood(place, tokens) {
   const remaining = tokens.filter(token => !place.index.includes(token));
   if (!remaining.length && state.budget === null) return true;
@@ -234,6 +255,7 @@ function matchesFood(place, tokens) {
   return place.menuKeys.some(({key, price}) => matchesQuery(key, required) &&
     (state.budget === null || Number.isInteger(price) && price <= state.budget));
 }
+// 필터를 통과한 결과 행 구성
 function resultRows() {
   if (state.mode === "tour") return window.VisitorTools?.tourPlaces || [];
   if (state.serviceResults) {
@@ -274,6 +296,7 @@ function resultRows() {
   return visible.sort((a,b) => (a.meters ?? Infinity) - (b.meters ?? Infinity) || byName(a,b));
 }
 
+// 장소 상세 화면 초기화
 function clearDetail() {
   state.selected = null;
   $("place-detail").hidden = true;
@@ -284,6 +307,7 @@ function clearDetail() {
   window.VisitorTools?.clear();
 }
 
+// 기준점과의 직선거리 및 식당 위치 안내 구성
 function restaurantLocation(place) {
   const detail = [];
   if (place.point) {
@@ -301,6 +325,7 @@ function restaurantLocation(place) {
   return detail.join(" · ");
 }
 
+// 건물의 도면 수 또는 시설의 층과 호실 표시
 function facilityLocation(place) {
   if (place.kind === "building") return Object.keys(place.floors).length ?
     Object.keys(place.floors).length + "개 층 도면" : "건물 안내";
@@ -309,6 +334,7 @@ function facilityLocation(place) {
   return [buildingName(building), level, place.room ? place.room + "호" : ""].filter(Boolean).join(" · ");
 }
 
+// 지도에 마커 추가
 function pin(place, layer, restaurant) {
   if (!place.point) return;
   const marker = L.circleMarker(place.point, {
@@ -330,6 +356,7 @@ function pin(place, layer, restaurant) {
   });
 }
 
+// 식당 위치별 마커 묶음 표시
 function foodPins(places) {
   const groups = new Map();
   const zoom = map.getZoom();
@@ -365,6 +392,7 @@ function foodPins(places) {
     const element = marker.getElement();
     element.setAttribute("role", "button");
     element.setAttribute("aria-label", (coincides ? "같은 위치의 " : "") + caption);
+    // 밀집한 식당을 확대하거나 선택 팝업 열기
     const open = () => {
       if (!coincides && cell) map.setView(location, Math.min(19, Math.max(zoom + 1.25, 17.5)));
       else L.popup().setLatLng(location).setContent(choices).openOn(map);
@@ -382,6 +410,7 @@ function foodPins(places) {
 
 const buildingPaint = {weight:1.1};
 
+// 검색 상태에 맞춰 지도 갱신
 function renderMap(rows) {
   facilityLayer.clearLayers();
   foodLayer.clearLayers();
@@ -415,6 +444,7 @@ function renderMap(rows) {
   renderBuildingLabels();
 }
 
+// 장소 선택 버튼 생성
 function resultButton(place) {
   const button = html("button", "", "place-result");
   button.type = "button";
@@ -431,10 +461,12 @@ function resultButton(place) {
   if (place.meal_estimate) button.append(html("span", "이동·식사 " + place.meal_estimate.total_minutes + "분 예상", "result-context"));
   if (place.recommendation_reason) button.append(html("span", place.recommendation_reason, "result-reason"));
   button.dataset.place = place.kind + "/" + place.id;
+  // 결과 버튼의 장소 선택
   button.onclick = () => choose(place);
   return button;
 }
 
+// 결과 목록 토글 상태 갱신
 function renderListToggle() {
   const button = $("toggle-results");
   button.setAttribute("aria-expanded", String(state.resultsOpen));
@@ -446,6 +478,7 @@ const mobileSheetQuery = matchMedia("(max-width: 760px), (max-width: 1024px) and
 const workbench = document.querySelector(".workbench");
 let mobileSheetLevel = 0;
 
+// 모바일 하단 패널의 높이 단계 계산
 function sheetHeights() {
   const style = getComputedStyle(workbench);
   const height = workbench.clientHeight;
@@ -453,12 +486,14 @@ function sheetHeights() {
     height * parseFloat(style.getPropertyValue("--sheet-half")), height];
 }
 
+// 하단 패널 높이 변경
 function setMobileSheet(level) {
   mobileSheetLevel = level;
   state.resultsOpen = level > 0;
   renderListToggle();
 }
 
+// 화면 상태와 모바일 패널 동기화
 function syncMobileSheet() {
   const detail = $("place-detail"), mobile = mobileSheetQuery.matches;
   const detailOpen = mobile && !detail.hidden;
@@ -493,12 +528,15 @@ for (const [panel, content] of [[document.querySelector(".result-sheet"), $("res
   const handle = panel.querySelector(".sheet-handle");
   const header = panel.querySelector(".results-heading, .place-detail-heading");
   bindSheetGestures(handle, header, content, {
+    // 드래그 시작 시 패널 상태 확인
     current: () => mobileSheetQuery.matches && panel.getClientRects().length ? mobileSheetLevel : null,
     heights: sheetHeights,
+    // 드래그 중 높이 미리 표시
     preview: height => {
       workbench.classList.add("sheet-dragging");
       workbench.style.setProperty("--sheet-drag-height", height + "px");
     },
+    // 드래그 종료 후 높이 확정
     settle: level => {
       const focused = panel.contains(document.activeElement);
       workbench.classList.remove("sheet-dragging");
@@ -509,11 +547,13 @@ for (const [panel, content] of [[document.querySelector(".result-sheet"), $("res
   });
 }
 mobileSheetQuery.addEventListener("change", syncMobileSheet);
+// 상세 화면에서 지도 보기
 $("detail-show-map").onclick = () => {
   setMobileSheet(0);
   $("place-detail").querySelector(".sheet-handle").focus({preventScroll:true});
 };
 
+// 지도 조작을 위해 패널 축소
 function collapseForMap() {
   if (mobileSheetQuery.matches && mobileSheetLevel > 0) setMobileSheet(0);
 }
@@ -537,6 +577,7 @@ workbench.addEventListener("keydown", event => {
       ? "#place-detail .sheet-handle" : ".result-sheet .sheet-handle").focus({preventScroll:true});
   }
 });
+// 상세에서 결과 목록으로 복귀
 $("detail-back-to-list").onclick = () => {
   state.resultsOpen = true;
   clearDetail();
@@ -545,12 +586,15 @@ $("detail-back-to-list").onclick = () => {
 };
 
 let floorRoute = [];
+// 도면이 열리기 전 경로 갱신 함수 초기화
 let refreshFloorRoute = () => {};
+// 표시할 층별 경로 설정
 function setFloorRoute(segments) {
   floorRoute = segments;
   refreshFloorRoute();
 }
 
+// 결과 목록과 지도를 함께 갱신
 function render() {
   const rows = resultRows();
   const foodMode = state.mode === "restaurant";
@@ -607,6 +651,7 @@ new ResizeObserver(() => {
 }).observe(floorVector);
 let floorZoom = 100;
 let floorOpener;
+// 도면 확대 배율 조정
 function setFloorZoom(value) {
   floorZoom = Math.max(100, Math.min(600, value));
   const viewport = $("detail-floor-vector").parentElement;
@@ -616,8 +661,11 @@ function setFloorZoom(value) {
   $("floor-zoom-in").disabled = floorZoom === 600;
   if (floorZoom === 100) viewport.scrollTo(0,0);
 }
+// 도면 축소
 $("floor-zoom-out").onclick = () => setFloorZoom(floorZoom - 50);
+// 도면을 기본 배율로 복원
 $("floor-zoom-reset").onclick = () => setFloorZoom(100);
+// 도면 확대
 $("floor-zoom-in").onclick = () => setFloorZoom(floorZoom + 50);
 floorDialog.addEventListener("close", () => {
   if (floorDialog.open) return;
@@ -627,12 +675,14 @@ floorDialog.addEventListener("close", () => {
   floorOpener = null;
 });
 
+// 선택한 건물의 층과 도면 표시
 function showFloor(building, initial, room, actions) {
   const floorSection = $("detail-floor"), levels = $("detail-floor-levels");
   const vector = $("detail-floor-vector"), status = $("detail-floor-status");
   const input = $("floor-room-query"), results = $("floor-room-results");
   const roomRoute = $("route-to-floor-room");
   roomRoute.hidden = true;
+  // 이전 도면의 갱신 동작 해제
   refreshFloorRoute = () => {};
   const floors = building?.name === "수성관" ? {} : building?.floors;
   const codes = Object.keys(floors || {}).sort((a,b) => levelNumber(b) - levelNumber(a));
@@ -644,10 +694,13 @@ function showFloor(building, initial, room, actions) {
   const enlarge = action("도면 크게 보기", () => {});
   enlarge.className = "primary-action floor-detail-link";
   enlarge.setAttribute("aria-haspopup", "dialog");
+  // 경로 도면 확대 화면 열기
   $("open-route-floor").onclick = () => enlarge.click();
   actions.append(enlarge);
   const groups = [[48,18,19],[20,21,22]];
+  // 함께 보여줄 건물 그룹 찾기
   const groupFor = id => groups.find(ids=>ids.includes(id));
+  // 건물과 층에 해당하는 배치도 선택
   const layoutAt = (id,code) => buildings.get(id)?.floors[code]?.plans
     .map(photo=>FloorPlan.resolve(id,code,photo,true)).find(layout=>layout?.schematic);
   const controls = $("detail-floor-options") || html("div","","detail-floor-controls");
@@ -656,9 +709,11 @@ function showFloor(building, initial, room, actions) {
   const orientations = new Map();
   let lastStack;
 
+  // 선택한 층과 동의 도면 열기
   const open = (code, owner=building.id, mode="all", target="") => {
     const current = buildings.get(owner), floor = current.floors[code];
     const indoor = orientations.get(owner) ?? ["03","36","37"].includes(current.number);
+    // 실내 방향 설정에 맞춰 도면 회전
     const oriented = layout => indoor ? FloorPlan.indoorView(layout) : layout;
     const group = groupFor(owner);
     const scienceIds = code==="1F" ? [49,30] : ["2F","3F"].includes(code) ? [23,24,28,49,30] : [];
@@ -686,6 +741,7 @@ function showFloor(building, initial, room, actions) {
     }) : [];
     const heading = caption+" "+floor.label+(reference?" · 안내판":"");
     $("floor-dialog-title").textContent=heading;
+    // 도면 확대 보기 실행
     enlarge.onclick = () => {
       floorOpener=enlarge;
       $("floor-dialog-title").textContent=heading;
@@ -693,6 +749,7 @@ function showFloor(building, initial, room, actions) {
       floorDialog.showModal();
     };
     controls.replaceChildren();
+    // 도면 보기 선택 버튼 생성
     function option(label,handler,pressed) {
       const button=action(label,handler);
       if (pressed!==undefined) button.setAttribute("aria-pressed",String(pressed));
@@ -715,6 +772,7 @@ function showFloor(building, initial, room, actions) {
       controls.append(html("small",(indoor?"실내 방향":"지도 방향")+" · "+hint));
     }
     if (centres) {
+      // 표시 대상과 보기 방식 변경
       const change=(next,view)=>{
         const chosen=selected?.owner===next || view==="network" ? selected?.id : "";
         open(code,next,view,chosen);
@@ -793,6 +851,7 @@ function showFloor(building, initial, room, actions) {
     input.value = "";
     enlarge.hidden = !active;
     for (const button of levels.children) button.setAttribute("aria-pressed", String(button.dataset.floor === code));
+    // 도면에서 지정한 호실 선택
     const select = item => {
       selected = item;
       const destination = item?.kind === "room" && facilityRows.find(place => place.building === (item.owner ?? owner) &&
@@ -801,6 +860,7 @@ function showFloor(building, initial, room, actions) {
       roomRoute.textContent = destination?.has_route_node ? "이 호실까지 길안내" :
         Number.isInteger(destination?.id) ? "이 호실을 목적지로 선택" : "이 건물로 길안내";
       roomRoute.hidden = !destination || state.selected?.id === destination.id;
+      // 선택한 호실의 길안내 요청
       roomRoute.onclick = () => {
         if (floorDialog.open) floorDialog.close();
         choose(destination);
@@ -824,10 +884,12 @@ function showFloor(building, initial, room, actions) {
       }
     };
     const unlocated = active?.schematic?.unlocated || {};
+    // 호실 위치 표시용 마커 생성
     const markerFor = id => {
       const f=active?.features.find(f=>f.id===id || f.aliases?.includes(id));
       return !f || f.id===id ? f : {...f,id,zoneId:f.id};
     };
+    // 도면에 표시할 호실 목록 구성
     const listRooms = () => {
       const term = normalize(input.value.trim()).replace(/(\d[a-z]?)호(?:실)?$/, "$1");
       const spaces = new Map(floorRooms.filter(space=>!reference || active.features.some(f=>f.id===space.number)).map(space => [space.number, space]));
@@ -870,6 +932,7 @@ function showFloor(building, initial, room, actions) {
       if (!rows.length) rows.push(html("li", "이 층에서 일치하는 공간을 찾지 못했습니다."));
       results.replaceChildren(...rows);
     };
+    // 선택한 도면 요소 그리기
     const draw = id => {
       const stackKey = centres && network ? "ec" : network ? "network-"+scienceIds.length : owner;
       const keepView = stacked && lastStack === stackKey;
@@ -898,9 +961,11 @@ function showFloor(building, initial, room, actions) {
       listRooms();
     };
     input.oninput = listRooms;
+    // 호실 입력란 키보드 선택 처리
     input.onkeydown = event => {
       if (event.key === "Enter") results.querySelector("button")?.click();
     };
+    // 현재 도면 위 경로선 다시 그리기
     refreshFloorRoute = () => {
       if (!reference && active && vector.firstElementChild) FloorPlan.showRoute(vector.firstElementChild, active, floorRoute);
     };
@@ -909,10 +974,12 @@ function showFloor(building, initial, room, actions) {
   open(codes.includes(initial) ? initial : codes.includes("1F") ? "1F" : codes[0],building.id,"all",room);
 }
 
+// 정렬용 층 번호 계산
 function levelNumber(label) {
   return label.startsWith("B") ? -parseInt(label.slice(1),10) : parseInt(label,10);
 }
 
+// 동작 버튼과 콜백 연결
 function action(text, callback) {
   const element = html("button", text);
   element.type = "button";
@@ -920,6 +987,7 @@ function action(text, callback) {
   return element;
 }
 
+// 장소의 메뉴 항목 표시
 function showMenu(place) {
   const panel = $("detail-menu");
   panel.hidden = place.kind !== "restaurant" || !place.menu.length;
@@ -929,6 +997,7 @@ function showMenu(place) {
   const money = {market: "시가", unlisted: "가격 미기재", unverified: "가격 재확인 중"};
   const term = normalize(state.query);
   const matches = new Set((place.matching_menu || []).map(item => item.name));
+  // 검색과 일치하는 메뉴를 우선 배치
   const priority = item => matches.has(item[0]) || (term && normalize(item[0]).includes(term)) ? 1 : 0;
   const eligible = [...place.menu].sort((a,b) => priority(b) - priority(a));
   const items = eligible.slice(0,8);
@@ -952,6 +1021,7 @@ function showMenu(place) {
   }
 }
 
+// 장소 선택 후 상세와 지도 갱신
 function choose(place, pan = true) {
   state.selected = place;
   markResult(place);
@@ -1035,6 +1105,7 @@ function choose(place, pan = true) {
       select.setAttribute("aria-label", "연결된 건물 선택");
       select.replaceChildren(...wings.places.map(value => new Option(value.name, value.id)));
       select.value = building.id;
+      // 선택한 동으로 상세 정보 변경
       select.onchange = () => choose(wings.places.find(value => value.id === Number(select.value)), false);
       buttons.append(select);
     }
@@ -1060,6 +1131,7 @@ function choose(place, pan = true) {
   renderBuildingLabels();
 }
 
+// 외부 지도 연결 상태 확인
 function checkExternalMap(event) {
   if (navigator.onLine) {
     $("external-map-status").textContent = "";
@@ -1070,6 +1142,7 @@ function checkExternalMap(event) {
   return false;
 }
 
+// 선택한 결과 표시
 function markResult(place) {
   const key = place && place.kind + "/" + place.id;
   const list = $("discovery-results");
@@ -1087,6 +1160,7 @@ function markResult(place) {
   for (const item of items) item.setAttribute("aria-current", String(item.dataset.place === key));
 }
 
+// 시설·식당·투어 탭 전환
 function setMode(mode) {
   window.VisitorTools?.cancelSearch();
   window.VisitorTools?.clearMealFilters();
@@ -1108,20 +1182,27 @@ function setMode(mode) {
   if (mode === "restaurant" && !$("ai-search").checked) window.VisitorTools?.applyMealFilters();
 }
 
+// 시설 탭으로 전환 후 전체 지도 표시
 $("facility-tab").onclick = () => {setMode("facility"); wholeMap();};
+// 식당 범위를 초기화하고 식당 탭 열기
 $("restaurant-tab").onclick = () => {state.area = null; setMode("restaurant"); wholeMap();};
 $("close-detail").onclick = clearDetail;
+// 패널을 접고 캠퍼스 전체 표시
 $("map-home").onclick = () => {collapseForMap(); wholeMap();};
+// 목록 표시 상태 전환
 $("toggle-results").onclick = () => {state.resultsOpen = !state.resultsOpen; renderListToggle();};
+// 식당 상세 필터 표시 전환
 $("toggle-restaurant-filters").onclick = event => {
   const button = event.currentTarget;
   button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"));
 };
+// 건물 이름표 표시 전환
 $("map-building-labels").onclick = event => {
   const button = event.currentTarget;
   button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
   renderBuildingLabels();
 };
+// 현재 검색창의 질문 제출
 $("place-search").onsubmit = event => {
   event.preventDefault();
   if (mobileSheetQuery.matches) $("place-query").blur();
@@ -1139,6 +1220,7 @@ $("place-search").onsubmit = event => {
     window.VisitorTools?.applyMealFilters();
   }
 };
+// AI 검색 선택 변경 처리
 $("ai-search").onchange = () => {
   window.VisitorTools?.cancelSearch();
   window.VisitorTools?.clearMealFilters();
@@ -1147,6 +1229,7 @@ $("ai-search").onchange = () => {
   render();
   if (!$("ai-search").checked) window.VisitorTools?.applyMealFilters();
 };
+// 입력에 맞춰 검색 상태 갱신
 $("place-query").oninput = () => {
   state.serviceResults = null;
   window.VisitorTools?.cancelSearch();
@@ -1158,17 +1241,20 @@ $("place-query").oninput = () => {
   render();
 };
 for (const button of $("facility-quick").querySelectorAll("[data-query]")) {
+  // 예시 질문을 입력하고 검색 실행
   button.onclick = () => {
     $("place-query").value = button.dataset.query;
     $("place-search").requestSubmit();
   };
 }
+// 오늘의 학식 요청
 $("today-cafeteria").onclick = () => {
   $("place-query").value = "";
   state.query = "";
   clearDetail();
   window.VisitorTools?.showSchoolMeals();
 };
+// 식사 출발지 설정
 function setMealOrigin(value) {
   $("origin").value = value;
   state.serviceResults = null;
@@ -1181,6 +1267,7 @@ function setMealOrigin(value) {
   render();
 }
 
+// 출발지 선택 변경 반영
 $("origin").onchange = event => {
   const value = event.target.value;
   if (value === "gps") {
@@ -1191,6 +1278,7 @@ $("origin").onchange = event => {
   refreshRestaurantFilters();
 };
 
+// 식당 필터와 결과 갱신
 function refreshRestaurantFilters() {
   if (!$("ai-search").checked) state.serviceResults = null;
   clearDetail();
@@ -1198,10 +1286,12 @@ function refreshRestaurantFilters() {
   if (!$("ai-search").checked) window.VisitorTools?.applyMealFilters();
 }
 
+// 음식 분류 변경 반영
 $("food-category").onchange = event => {
   state.category = event.target.value;
   refreshRestaurantFilters();
 };
+// 예산 변경 반영
 $("food-budget").onchange = event => {
   state.budget = event.target.value ? Number(event.target.value) : null;
   refreshRestaurantFilters();
@@ -1209,7 +1299,9 @@ $("food-budget").onchange = event => {
 for (const id of ["meal-limit", "meal-dining", "meal-legs"]) {
   $(id).onchange = refreshRestaurantFilters;
 }
+// 미확정 위치 포함 여부 반영
 $("include-address").onchange = event => {state.includeUnknown = event.target.checked; clearDetail(); render();};
+// 주변 식당 검색 시작
 $("near-here").onclick = () => {
   const mapCenter = map.getCenter();
   state.area = map.getBounds();
@@ -1219,6 +1311,7 @@ $("near-here").onclick = () => {
   setMode("restaurant");
   refreshRestaurantFilters();
 };
+// 다음 페이지 결과 추가
 $("show-more").onclick = () => {state.limit += pageSize; render();};
 map.on("zoomend resize", () => {
   foodLayer.clearLayers();

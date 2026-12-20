@@ -49,6 +49,7 @@ RESTAURANTS = {
 }
 
 
+# 질문에서 대상 식당 선정
 def cafeteria_choices():
     """Export the school menu list without duplicating restaurant rules in the browser."""
     choices = []
@@ -61,10 +62,12 @@ def cafeteria_choices():
     return choices
 
 
+# 메뉴 HTML에서 텍스트 추출
 def plain(text):
     return " ".join(unescape(re.sub(r"<[^>]+>", " ", text)).split())
 
 
+# 식단표의 식사별 메뉴 분리
 def menu_rows(page, date, category, weekly=False):
     date_match = re.search(r'id="srDt"[^>]*\bvalue="([^"]+)"', page)
     meal_match = re.search(r'id="srCategory"[^>]*\bvalue="([^"]+)"', page)
@@ -85,6 +88,7 @@ def menu_rows(page, date, category, weekly=False):
     return rows
 
 
+# 주간 식단표에서 지정 날짜 선택
 def weekly_menu_rows(page, date):
     if 'class="weekly_list"' not in page:
         raise ValueError("The weekly menu layout was not found.")
@@ -115,6 +119,7 @@ def weekly_menu_rows(page, date):
     return []
 
 
+# 주간 식단 항목과 가격 정리
 def weekly_menu_item(name, counter):
     price = re.fullmatch(r"([^()\[\]/]+?)\s*[\[(]([0-9,]+|[0-9]+\.[0-9])\s*(?:원)?[\])]", name)
     if price:
@@ -125,6 +130,7 @@ def weekly_menu_item(name, counter):
     return {"name": name, "counter": counter, "price": None}
 
 
+# 학교 식단 원문 요청
 @lru_cache(maxsize=24)
 def fetch_menu(source, date, category, weekly, cache_window):
     with urlopen(Request(source, headers={"User-Agent": "SKKU MAP"}), timeout=4.5) as response:
@@ -134,6 +140,7 @@ def fetch_menu(source, date, category, weekly, cache_window):
     return menu_rows(contents.decode("utf-8"), date, category, weekly=weekly)
 
 
+# 오늘의 식사 시간대에 맞는 메뉴 구성
 def today_menu(meal, cafeteria="haeeoreum"):
     place = RESTAURANTS.get(cafeteria)
     if place is None or meal not in place.meals:

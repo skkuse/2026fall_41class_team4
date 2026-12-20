@@ -10,10 +10,10 @@ from urllib.parse import unquote
 
 from routing import KST
 from visitor_catalog import CATALOG_SCHEMA, model_catalog_query
-from visitor_repository import ROOT
+from ai_client import CONFIG_PATH as AI_CONFIG
 
 
-AI_CONFIG = ROOT / "openai.local.json"
+# API 키는 .private 폴더에서만 읽고 공개 저장소에는 예시 파일만 둔다.
 
 from ai_client import AIUnavailable, ai_status, bounded_responses, read_ai_config, response_conditions, send_responses
 from meal_search import MAX_MINUTES, MAX_PRICE, coordinate_text
@@ -70,65 +70,101 @@ POSITION_INPUT = re.compile(
     r"|(?<!\d)[+\-−]?\d{1,3}\.\d{2,}\s*[,;/]\s*[+\-−]?\d{1,3}\.\d{2,}", re.I)
 
 
+# 개인정보로 보이는 입력 검사
 def contains_private_input(question):
     checked = unicodedata.normalize("NFKC", question)
     while True:
         if PRIVATE_INPUT.search(checked) or coordinate_text(ORDINARY_AMOUNTS.sub(" ", checked)):
             return True
+
         decoded = unicodedata.normalize("NFKC", unquote(checked))
         if decoded == checked:
             return False
         checked = decoded
 
 
+# 자유 서술 부분의 민감한 표현 검사
 def private_free_text(question):
     checked = unicodedata.normalize("NFKC", question)
     while (decoded := unicodedata.normalize("NFKC", unquote(checked))) != checked:
         checked = decoded
+
     cleaned = POSITION_INPUT.sub(" ", PRIVATE_INPUT.sub(" ", checked)).strip()
     return "" if contains_private_input(cleaned) else cleaned
 
 
+# 질문을 구조화된 검색 조건으로 변환 요청
 def interpret_question(question, current_tab):
     """Send ordinary questions unchanged and accept only typed search intent."""
     if contains_private_input(question):
         raise AIUnavailable("private_input")
-    properties = {"scope": {"type": "string", "enum": list(SEARCH_SCOPES)}, "keyword": {"type": "string"},
-                  "target": {"type": "string", "enum": list(QUESTION_TARGETS)},
-                  "catalog": CATALOG_SCHEMA, "route": ROUTE_SCHEMA}
-    properties.update({key: {"type": ["integer", "null"], "minimum":low, "maximum":high}
-                       for key, (low, high) in AI_CONDITION_LIMITS.items()})
+
+    properties = {
+        "scope": {"type": "string", "enum": list(SEARCH_SCOPES)},
+        "keyword": {"type": "string"},
+        "target": {"type": "string", "enum": list(QUESTION_TARGETS)},
+        "catalog": CATALOG_SCHEMA,
+        "route": ROUTE_SCHEMA
+    }
+    properties.update({
+        key: {"type": ["integer", "null"], "minimum": low, "maximum": high}
+        for key, (low, high) in AI_CONDITION_LIMITS.items()
+    })
+
     instructions = f"{CAMPUS_INSTRUCTIONS}\n현재 탭: {current_tab}. 현재 한국 시각: {datetime.now(KST):%Y-%m-%d %H:%M}."
+
     payload = {
         "instructions": instructions,
         "input": [{"role": "user", "content": question}],
         "max_output_tokens": 650,
-        "text": {"format": {"type": "json_schema", "name": "campus_question", "strict": True,
-                            "schema": {"type": "object", "additionalProperties": False,
-                                       "required": list(properties), "properties": properties}}},
+        "text": {
+            "format": {
+                "type": "json_schema",
+                "name": "campus_question",
+                "strict": True,
+                "schema": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": list(properties),
+                    "properties": properties
+                }
+            }
+        },
     }
+
     settings = read_ai_config(AI_CONFIG)
 
+    # 검색 조건을 모델에 요청하고 필드와 허용 범위 검사
     def analyze(deadline):
         intent = response_conditions(send_responses(payload, settings, deadline))
+
         optional = {"catalog", "route"}
-        if (not isinstance(intent, dict) or intent.keys() - optional != properties.keys() - optional or intent["scope"] not in SEARCH_SCOPES
-                or intent["target"] not in QUESTION_TARGETS
-                or not isinstance(intent["keyword"], str) or len(intent["keyword"]) > 120):
+        if (
+            not isinstance(intent, dict)
+            or intent.keys() - optional != properties.keys() - optional
+            or intent["scope"] not in SEARCH_SCOPES
+            or intent["target"] not in QUESTION_TARGETS
+            or not isinstance(intent["keyword"], str)
+            or len(intent["keyword"]) > 120
+        ):
             raise ValueError("Invalid campus intent")
+
         for key, (low, high) in AI_CONDITION_LIMITS.items():
             value = intent[key]
             if value is not None and (type(value) is not int or not low <= value <= high):
                 raise ValueError("Invalid campus question condition")
+
         try:
             model_catalog_query(intent.get("catalog"), intent["max_price"])
         except (ValueError, TypeError, KeyError):
             # Never turn an invalid count into a spending limit.
             intent["catalog"] = None
             logging.getLogger(__name__).warning("AI intent: discarded invalid catalog fields")
+
         proposed_route = intent.get("route")
         if intent["scope"] == "route" and re.search(r"\d{2}[Bb]?\d{2,4}\s*호", question) and "에서" not in question:
             intent.update(scope="facility", target="room", route=None)
+
         if intent["scope"] == "route":
             if (not isinstance(proposed_route, dict) or proposed_route.keys() != ROUTE_SCHEMA["properties"].keys()
                     or proposed_route["preference"] not in ROUTE_PREFERENCES
@@ -137,8 +173,10 @@ def interpret_question(question, current_tab):
                 raise ValueError("Invalid campus route intent")
         elif proposed_route is not None:
             intent["route"] = None
+
         return intent
 
+    # 의도 분석이 유효하지 않을 때 제한 시간 내 한 번 재시도
     def checked(deadline):
         for attempt in range(2):
             try:
@@ -154,6 +192,7 @@ def interpret_question(question, current_tab):
                 if error.args != ("invalid_output",):
                     raise
                 failure = "invalid_output"
+
             if attempt or deadline - monotonic() < 1.2:
                 raise AIUnavailable(failure)
             logging.getLogger(__name__).warning("AI intent: retry %s", failure)
@@ -164,19 +203,24 @@ def interpret_question(question, current_tab):
     except AIUnavailable as error:
         elapsed = monotonic() - started
         code = error.args[0] if error.args else "unknown"
+
         if elapsed >= AI_TIME_BUDGET:
             code = "timeout"
         if code not in {"busy", "timeout", "invalid_intent", "invalid_output", "invalid_condition", "invalid_route", "upstream"}:
             code = "other"
+
         logging.getLogger(__name__).warning("AI intent: %s (%.2fs)", code, elapsed)
         raise
 
 
+# 검색 근거에서 우선 제시할 답변 선택 요청
 def review_search_answer(question, evidence):
     """Compose a short answer from server-verified sentences."""
     if contains_private_input(question):
         raise AIUnavailable("private_input")
+
     allowed = [row["key"] for row in evidence]
+
     payload = {
         "instructions": (
             "SKKU MAP의 검색 결과를 검토합니다. 질문에 직접 답하는 확인 문장을 한두 개 골라 답변 순서대로 "
@@ -190,8 +234,10 @@ def review_search_answer(question, evidence):
                                        "properties": {"sentences": {"type": "array", "maxItems": 2,
                                                                     "items": {"type": "string", "enum": allowed}}}}}},
     }
+
     settings = read_ai_config(AI_CONFIG)
 
+    # 검토 결과에서 선택 키 추출
     def review(deadline):
         return response_conditions(send_responses(payload, settings, deadline))
 
@@ -199,11 +245,14 @@ def review_search_answer(question, evidence):
     return answer.get("sentences") if isinstance(answer, dict) else None
 
 
+# 등록된 용도 중 질문에 맞는 항목 선택 요청
 def match_registered_purpose(question, choices):
     """Select a registered campus guide or facility service for an activity."""
     if contains_private_input(question):
         raise AIUnavailable("private_input")
+
     keys = [row["key"] for row in choices]
+
     payload = {
         "instructions": (
             "질문의 사용 목적을 DB에 등록된 안내와 시설 서비스에 연결하세요. 시설명이 질문에 없어도 됩니다. "
@@ -219,7 +268,9 @@ def match_registered_purpose(question, choices):
                             "schema": {"type": "object", "additionalProperties": False, "required": ["key"],
                                        "properties": {"key": {"type": "string", "enum": ["", *keys]}}}}},
     }
+
     settings = read_ai_config(AI_CONFIG)
+
     answer = bounded_responses(lambda deadline: response_conditions(send_responses(payload, settings, deadline)),
                                REVIEW_TIME_BUDGET)
     return answer.get("key", "") if isinstance(answer, dict) else ""
