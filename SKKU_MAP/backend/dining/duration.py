@@ -5,8 +5,8 @@ from decimal import Decimal
 import re
 import unicodedata
 
-from meal_search import MAX_MINUTES, MealInputError
-from routing import KST
+from backend.dining.meal import MAX_MINUTES, MealInputError
+from backend.navigation.routing import KST
 
 
 HOURS = re.compile(r"(?<![\d.])(?P<hours>\d+(?:\.\d+)?|한|두|세|네)\s*시간"

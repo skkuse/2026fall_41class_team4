@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import patch
-from visitor_service import open_database, search
+from backend.storage.repository import open_database
+from backend.search.service import search
 
 
 class FacilityIntentTests(unittest.TestCase):
@@ -14,9 +15,9 @@ class FacilityIntentTests(unittest.TestCase):
         intent = dict(scope="route", target="building", keyword=origin, catalog=None,
                       route=dict(origin=origin, destination=dest, preference="shortest"),
                       limit_minutes=None, dining_minutes=None, legs=None, max_price=None)
-        with (patch("visitor_service.ai_status", return_value={"available":True}),
-              patch("visitor_service.interpret_question", return_value=intent),
-              patch("visitor_service.review_compound_result", side_effect=lambda result,enabled:result)):
+        with (patch("backend.search.service.ai_status", return_value={"available":True}),
+              patch("backend.search.service.interpret_question", return_value=intent),
+              patch("backend.search.service.compose_answer", side_effect=lambda result,enabled:result)):
             return search(self.db, dict(q=q,kind=kind,use_ai=True))
 
     # 모델이 길안내로 잘못 판단한 건물 내 시설 검색 검증

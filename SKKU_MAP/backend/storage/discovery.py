@@ -5,16 +5,16 @@ from contextlib import closing
 from functools import lru_cache
 import csv
 import json
-from pathlib import Path
+from backend.paths import ROOT
 import sqlite3
 
 from data.partner_search import offers
 from data.building_introductions import building_introductions
-from campus_dining import cafeteria_choices
-from visitor_catalog import known_unconfirmed_price, sale_menu
+from backend.dining.cafeteria import cafeteria_choices
+from backend.dining.catalog import known_unconfirmed_price, sale_menu
 
 
-HERE = Path(__file__).resolve().parent
+HERE = ROOT
 # 지도에 그릴 지형과 건물 형상 구성
 @lru_cache(maxsize=1)
 def map_geometry():

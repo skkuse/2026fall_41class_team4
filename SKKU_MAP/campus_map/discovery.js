@@ -820,17 +820,19 @@ function showFloor(building, initial, room, actions) {
       const shared = family && family.every(id=>layoutAt(id,leg.floor));
       const centreLeg = [87,88].includes(leg.grid);
       const key=(centreLeg ? "centres" : shared ? family.join("-") : leg.grid)+"/"+leg.floor;
-      if (!planStops.has(key)) planStops.set(key,{id:leg.grid,level:leg.floor,shared});
+      if (!planStops.has(key)) planStops.set(key,{id:leg.grid,level:leg.floor,shared,meters:0});
+      planStops.get(key).meters += leg.walking_m || 0;
     }
     if (planStops.size && floorRoute.some(s=>s.grid===owner)) {
-      for (const {id,level,shared} of planStops.values()) {
+      for (const {id,level,shared,meters} of planStops.values()) {
         const prefix=[87,88].includes(id) ? "E·CNS" : shared ? (id>=20 && id<=22 ? "2공" : "1공") : buildings.get(id).number+"동";
-        option(prefix+" "+buildings.get(id).floors[level].label+" 경로",
+        option(prefix+" "+buildings.get(id).floors[level].label+" 경로"+(meters >= 0.5 ? " · 약 "+formatDistance(meters) : ""),
           ()=>open(level,id,shared?"all":"network"),level===code && ([87,88].includes(id) ? centres && !!network : id===owner || shared && groupFor(id)===group));
       }
     } else if ([23,24,28,49,30].includes(owner) && levelsOnRoute.size>1) {
       for (const [level,id] of levelsOnRoute) {
-        option(level[0]+"층 경로",()=>open(level,id,"network"),level===code);
+        const meters = floorRoute.filter(s=>s.floor===level).reduce((sum,s)=>sum+(s.walking_m || 0),0);
+        option(level[0]+"층 경로"+(meters >= 0.5 ? " · 약 "+formatDistance(meters) : ""),()=>open(level,id,"network"),level===code);
       }
     }
     const here = floorRoute.filter(leg=>leg.through_plan && leg.grid===owner && leg.floor===code);
@@ -1214,11 +1216,8 @@ $("place-search").onsubmit = event => {
   $("result-panel").scrollTop = 0;
   clearDetail();
   render();
-  if ($("ai-search").checked && !$("ai-search").disabled) window.VisitorTools?.searchAI();
-  else if (!window.VisitorTools?.searchPartners() && !window.VisitorTools?.searchCampusAdvisory() && !window.VisitorTools?.searchMealRecommendation() &&
-           !window.VisitorTools?.searchRegisteredFallback()) {
-    window.VisitorTools?.applyMealFilters();
-  }
+  const ai = $("ai-search");
+  window.VisitorTools?.submitSearch(ai.checked && !ai.disabled);
 };
 // AI 검색 선택 변경 처리
 $("ai-search").onchange = () => {

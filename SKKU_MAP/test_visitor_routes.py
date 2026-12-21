@@ -1,25 +1,29 @@
+from unittest.mock import ANY
 import sqlite3
-from data.campus_guides import install as install_campus_guides
+from fixtures.campus_guides import install as install_campus_guides
 import unittest
 from datetime import datetime
 from unittest.mock import patch
 from contextlib import closing
-from visitor_service import open_database, route, search, tour, walking_steps
-from routing import KST
+from backend.storage.repository import open_database
+from backend.navigation.routes import route, walking_steps
+from backend.search.service import search
+from backend.search.campus import tour
+from backend.navigation.routing import KST
 
 
 class VisitorTests(unittest.TestCase):
     # 경로 테스트 환경 준비
     def setUp(self):
-        self.enterContext(patch("visitor_service.match_registered_purpose", return_value=""))
-        self.enterContext(patch("visitor_service.review_search_answer", return_value=[]))
+        self.enterContext(patch("backend.search.answers.match_registered_purpose", return_value=""))
+        self.enterContext(patch("backend.search.composition.generate_answer", return_value=[]))
 
     # 양방향 호실 경로의 실내외 좌표 연속성 검증
-    @patch("routing.datetime", wraps=datetime)
+    @patch("backend.navigation.routing.datetime", wraps=datetime)
     def test_route_between_floor_plans_and_walkways(self, clock):
         clock.now.return_value = datetime(2026,12,4,12,tzinfo=KST)
-        with closing(open_database()) as db, patch("visitor_service.ai_status",return_value={"available":True}), patch(
-                "visitor_service.interpret_question",side_effect=OSError):
+        with closing(open_database()) as db, patch("backend.search.service.ai_status",return_value={"available":True}), patch(
+                "backend.search.service.interpret_question",side_effect=OSError):
             for ai in (False, True):
                 for a,b,u,v in (("03101호","480102호",15,27),("31214호","480102호",23,27),
                                 ("학관 3층","디도 2층",15,27),("CNS센터 2층","21동 2층",87,48)):
@@ -62,15 +66,15 @@ class VisitorTests(unittest.TestCase):
                 route(db,dict(request,consent=False))
 
     # 도면 연결이 없는 건물의 처리 검증
-    @patch("routing.datetime", wraps=datetime)
+    @patch("backend.navigation.routing.datetime", wraps=datetime)
     def test_plan_route_buildings_and_missing_links(self, clock):
         clock.now.return_value = datetime(2026,12,4,12,tzinfo=KST)
-        with closing(open_database()) as db, patch("visitor_service.ai_status",return_value={"available":True}), patch(
-                "visitor_service.interpret_question",side_effect=OSError):
+        with closing(open_database()) as db, patch("backend.search.service.ai_status",return_value={"available":True}), patch(
+                "backend.search.service.interpret_question",side_effect=OSError):
             cases = [("학생회관 1층에서 3층까지","1F","3F"),("복지회관 지하1층에서 2층","B1","2F"),
                      ("디도 1층에서 5층","1F","5F"),("산학 2층에서 7층","2F","7F"),
-                     ("화학관 3층에서 반도체관 4층","3F","4F"),("21동 4층에서 27동 5층","4F","5F"),
-                     ("25동 3층에서 27동 3층","3F","3F"),("37201호에서 37105호까지","2F","1F"),
+                     ("화학관 3층에서 반도체관 4층","3F","4F"),("21동 4층에서 27동 5층 실내로","4F","5F"),
+                     ("25동 3층에서 27동 3층 실내로","3F","3F"),("37201호에서 37105호까지","2F","1F"),
                      ("E센터 2층에서 CNS센터 2층까지","2F","2F"),
                      ("36201호에서 37105호까지","2F","1F"),("CNS센터 7층에서 E센터 8층까지","7F","8F"),
                      ("CNS 7층에서 8층","7F","8F"),("31동 지하1층에서 51동 3층","B1","3F")]
@@ -97,7 +101,7 @@ class VisitorTests(unittest.TestCase):
                                           origin_floor="1F",destination_floor="3F",indoor_segment=True))["floor_geometry"])
 
     # 과학관 실내 연결층 선택 검증
-    @patch("routing.datetime", wraps=datetime)
+    @patch("backend.navigation.routing.datetime", wraps=datetime)
     def test_science_indoor_route_levels(self, clock):
         clock.now.return_value = datetime(2026, 12, 4, 12, tzinfo=KST)
         with closing(open_database()) as db:
@@ -121,8 +125,8 @@ class VisitorTests(unittest.TestCase):
                             lengths[a,f,b,g] = result["distance"]
             for (a,f,b,g), length in lengths.items():
                 self.assertAlmostEqual(length,lengths[b,g,a,f])
-            with patch("visitor_service.ai_status",return_value={"available":True}), patch(
-                    "visitor_service.interpret_question",side_effect=OSError):
+            with patch("backend.search.service.ai_status",return_value={"available":True}), patch(
+                    "backend.search.service.interpret_question",side_effect=OSError):
                 for q in ("31동 2층에서 62동 2층까지","제1과학관 2층에서 생명공학관 3층까지",
                           "31214호에서 62305호까지","51252B1호에서 61357호까지","61동 2층에서 3층"):
                     for ai in (False,True):
@@ -131,8 +135,10 @@ class VisitorTests(unittest.TestCase):
                         self.assertEqual(path["origin"]["floor"],"2F")
                         self.assertEqual(path["access_point"]["floor"],"2F" if "62동 2층" in q else "3F")
                         self.assertFalse(path.get("reference_only"))
-            for q in ("51202호에서 61357호까지","31동 3층 31214호에서 62동까지"):
-                self.assertNotIn("named_route",search(db,{"q":q})["answer"])
+            # 51202는 시설 자료에서 2층까지 확인된다. 층이 모순되는 질문은 계속 거부한다.
+            partial = search(db, {"q":"51202호에서 61357호까지"})["answer"]["named_route"]["preview"]
+            self.assertEqual(partial["floor_only"]["origin"]["floor"], "2층")
+            self.assertNotIn("named_route", search(db, {"q":"31동 3층 31214호에서 62동까지"})["answer"])
             clock.now.return_value = datetime(2026,12,6,12,tzinfo=KST)
             self.assertEqual(route(db,req)["outdoor_distance_m"],0)
             answer = search(db,{"q":"31동 2층에서 62동 2층까지"})["answer"]
@@ -168,8 +174,8 @@ class VisitorTests(unittest.TestCase):
              "북문", "48", "shortest"),
             ("디도에서 CNS센터까지 우천 경로 알려줘", "48", "37", "rain"),
         ]
-        with closing(open_database()) as db, patch("visitor_service.ai_status", return_value={"available": True}), \
-                patch("visitor_service.interpret_question", side_effect=OSError) as interpret:
+        with closing(open_database()) as db, patch("backend.search.service.ai_status", return_value={"available": True}), \
+                patch("backend.search.service.interpret_question", side_effect=OSError) as interpret:
             for question, origin, destination, preference in cases:
                 with self.subTest(question=question):
                     result = search(db, {"q": question, "kind": "facility", "use_ai": True})
@@ -185,8 +191,8 @@ class VisitorTests(unittest.TestCase):
     # 경로 표현 보정과 일반 시설 검색 구분 검증
     def test_route_wording_recovers_facility_classification_but_keeps_facility_queries(self):
         intent = {"scope": "facility", "target": "facility", "keyword": "CNS센터"}
-        with (closing(open_database()) as db, patch("visitor_service.ai_status", return_value={"available": True}),
-              patch("visitor_service.interpret_question", return_value=intent)):
+        with (closing(open_database()) as db, patch("backend.search.service.ai_status", return_value={"available": True}),
+              patch("backend.search.service.interpret_question", return_value=intent)):
             travel = search(db, {"q": "학관에서 CNS센터 안내", "use_ai": True})
             self.assertEqual(travel["analysis"]["route_intent_source"], "rules")
             self.assertGreater(travel["answer"]["named_route"]["preview"]["distance"], 0)
@@ -198,8 +204,8 @@ class VisitorTests(unittest.TestCase):
 
     # 장애 지원 표현의 센터 연결 검증
     def test_disability_support_routes_to_the_sourced_office(self):
-        with (closing(open_database()) as db, patch("visitor_service.ai_status", return_value={"available": True}),
-              patch("visitor_service.interpret_question") as analyze):
+        with (closing(open_database()) as db, patch("backend.search.service.ai_status", return_value={"available": True}),
+              patch("backend.search.service.interpret_question") as analyze):
             cases = (("장애 지원", "out_of_scope"), ("장애 학생 지원 어디서 받을 수 있어?", "facility"),
                      ("장애 지원 센터", "guide"))
             for question, scope in cases:
@@ -216,10 +222,10 @@ class VisitorTests(unittest.TestCase):
     def test_ai_interprets_route_before_local_rules(self):
         question = "CNS센터까지 걸어가고 싶어. 출발은 디도야."
         intent = {"scope": "route", "route": {"origin": "디도", "destination": "CNS센터", "preference": "shortest"}}
-        with (closing(open_database()) as db, patch("visitor_service.ai_status", return_value={"available": True}),
-              patch("visitor_service.interpret_question", return_value=intent) as interpret):
+        with (closing(open_database()) as db, patch("backend.search.service.ai_status", return_value={"available": True}),
+              patch("backend.search.service.interpret_question", return_value=intent) as interpret):
             result = search(db, {"q": question, "use_ai": True})
-            interpret.assert_called_once_with(question, "facility")
+            interpret.assert_called_once_with(question, "facility", ANY)
             self.assertEqual(result["analysis"]["route_intent_source"], "openai")
             self.assertEqual(result["places"][0]["building_no"], "37")
             intent["route"]["destination"] = "학생회관"
@@ -227,11 +233,11 @@ class VisitorTests(unittest.TestCase):
             self.assertEqual(result["places"], [])
 
     # 실내 안내의 연결층 순서와 근거 검증
-    @patch("routing.datetime", wraps=datetime)
+    @patch("backend.navigation.routing.datetime", wraps=datetime)
     def test_indoor_guides_show_ordered_floor_connections_and_evidence(self, clock):
         clock.now.return_value = datetime(2026, 12, 4, 12, tzinfo=KST)
         cases = (
-            ("23동에서 26동까지", ["23", "25", "26"], "23동 3층 → 25동 2층 → 26동 2층"),
+            ("23동에서 26동까지 실내로", ["23", "25", "26"], "23동 3층 → 25동 2층 → 26동 2층"),
             ("26동에서 23동으로 연결 통로", ["26", "25", "23"], "26동 2층 → 25동 2층 → 23동 3층"),
             ("21동 23동 실내 통로", ["21", "22", "23"], "21동 3층 → 22동 3층 → 23동 3층"),
             ("25동에서 27동까지 실내로", ["25", "26", "27"], "25동 2층 → 26동 2층 → 27동 2층"),
@@ -241,8 +247,8 @@ class VisitorTests(unittest.TestCase):
             ("기초학문관에서 제1과학관까지 실내로", ["51","31"], "51동 3층 → 32동 3층 → 31동 3층"),
             ("제1과학관에서 제2과학관까지 실내로", ["31", "32"], "31동 3층 → 32동 3층"),
         )
-        with (closing(open_database()) as db, patch("visitor_service.ai_status", return_value={"available": True}),
-              patch("visitor_service.interpret_question", side_effect=OSError) as interpret):
+        with (closing(open_database()) as db, patch("backend.search.service.ai_status", return_value={"available": True}),
+              patch("backend.search.service.interpret_question", side_effect=OSError) as interpret):
             for question, numbers, description in cases:
                 with self.subTest(question=question):
                     result = search(db, {"q": question, "use_ai": True})
@@ -262,10 +268,10 @@ class VisitorTests(unittest.TestCase):
     def test_engineering_rear_entrance_search_and_route(self):
         with closing(open_database()) as db:
             place = search(db, {"q": "23동 후문"})["answer"]
-            self.assertIn("등록된 후문 위치가 없습니다", place["text"])
-            self.assertNotIn("pin_point", place)
-            self.assertFalse(db.execute("""SELECT 1 FROM building_entrances e JOIN buildings b ON b.id=e.building_id
-                WHERE b.building_no='23' AND e.id BETWEEN 92022001 AND 92025002""").fetchone())
+            self.assertIn("23130호", place["text"])
+            self.assertIn("pin_point", place)
+            east = search(db, {"q": "북문에서 23동 동쪽 후문까지"})["answer"]["named_route"]
+            self.assertEqual(east["preview"]["node_ids"][-1],98123003)
             requested = search(db, {"q": "22동에서 25동 뒷문까지"})["answer"]["named_route"]
             self.assertEqual(requested["destination_entrance_id"], 92025001)
             self.assertEqual(requested["preview"]["node_ids"][0], 4658243999)
@@ -276,7 +282,7 @@ class VisitorTests(unittest.TestCase):
             reverse = search(db, {"q": "25동 뒷문에서 21동까지"})["answer"]["named_route"]
             self.assertEqual(reverse["origin_entrance_id"], 92025001)
             self.assertNotIn("destination_entrance_id", reverse)
-            self.assertIn(4658244107, reverse["preview"]["node_ids"])
+            self.assertIn(98123003, reverse["preview"]["node_ids"])
             self.assertNotIn(920231004, reverse["preview"]["node_ids"])
 
     # 산학협력센터 2층 출입구 양방향 경로 검증
@@ -311,8 +317,8 @@ class VisitorTests(unittest.TestCase):
     # 공학관 우천 시 구름다리와 실내 복도만 사용하는지 검증
     def test_rain_route_between_engineering_complexes_uses_bridge_and_only_indoor_corridors(self):
         question = "21동에서 26동까지 비 안맞고 가는법"
-        with (closing(open_database()) as db, patch("visitor_service.ai_status", return_value={"available": True}),
-              patch("visitor_service.interpret_question", return_value={"scope": "route", "route": {
+        with (closing(open_database()) as db, patch("backend.search.service.ai_status", return_value={"available": True}),
+              patch("backend.search.service.interpret_question", return_value={"scope": "route", "route": {
                   "origin": "21동", "destination": "26동", "preference": "rain"}})):
             for use_ai in (False, True):
                 with self.subTest(use_ai=use_ai):
@@ -327,7 +333,7 @@ class VisitorTests(unittest.TestCase):
 
     # 재확인한 1층 출입구 검증
     def test_rechecked_first_floor_entrances(self):
-        with closing(open_database()) as db, patch("routing.datetime", wraps=datetime) as clock:
+        with closing(open_database()) as db, patch("backend.navigation.routing.datetime", wraps=datetime) as clock:
             clock.now.return_value = datetime(2026,12,4,12,tzinfo=KST)
             for question,node in (("북문에서 27동 우상단 출입구까지",4655225089),
                                   ("디도에서 산학 남서쪽 출입구까지",4650892249),
@@ -376,8 +382,8 @@ class VisitorTests(unittest.TestCase):
 
     # 출입구와 장애인 화장실 유형 검증
     def test_entrance_and_accessible_restroom_use_verified_facility_type(self):
-        with (closing(open_database()) as db, patch("visitor_service.ai_status", return_value={"available": True}),
-              patch("visitor_service.interpret_question", return_value={"scope":"route", "route":{
+        with (closing(open_database()) as db, patch("backend.search.service.ai_status", return_value={"available": True}),
+              patch("backend.search.service.interpret_question", return_value={"scope":"route", "route":{
                   "origin":"26동", "destination":"26동", "preference":"shortest"}})):
             entrance = search(db, {"q": "2공 26동에서 수업인데 어디로 들어가?", "use_ai": True})
             self.assertIn("1층", entrance["answer"]["text"])
@@ -426,8 +432,8 @@ class VisitorTests(unittest.TestCase):
             ("줌 수업 발언 없이 듣기만 할 곳", "online-listen", ("이어폰",), {"48B103"}),
         )
         with (closing(open_database()) as original, closing(sqlite3.connect(":memory:")) as db,
-              patch("visitor_service.ai_status", return_value={"available": True}),
-              patch("visitor_service.interpret_question", side_effect=OSError)):
+              patch("backend.search.service.ai_status", return_value={"available": True}),
+              patch("backend.search.service.interpret_question", side_effect=OSError)):
             original.backup(db)
             db.row_factory = sqlite3.Row
             install_campus_guides(db)
@@ -449,8 +455,8 @@ class VisitorTests(unittest.TestCase):
     # 도서관 투어와 검색 정보 일치 검증
     def test_library_tour_and_search_share_sourced_information(self):
         with (closing(open_database()) as original, closing(sqlite3.connect(":memory:")) as db,
-              patch("visitor_service.ai_status", return_value={"available": True}),
-              patch("visitor_service.interpret_question",
+              patch("backend.search.service.ai_status", return_value={"available": True}),
+              patch("backend.search.service.interpret_question",
                     return_value={"scope": "facility", "target": "building", "keyword": "삼성학술정보관"})):
             original.backup(db)
             db.row_factory = sqlite3.Row
@@ -486,7 +492,7 @@ class VisitorTests(unittest.TestCase):
     def test_route_automatically_uses_rainfall_after_gps_validation(self):
         params = {"kind": "building", "id": 48, "mode": "gps", "consent": True, "preference": "auto",
                   "latitude": 37.293872, "longitude": 126.97355, "accuracy": 15}
-        with closing(open_database()) as db, patch("visitor_routes.campus_rain") as weather:
+        with closing(open_database()) as db, patch("backend.navigation.routes.campus_rain") as weather:
             with self.assertRaises(ValueError):
                 route(db, {**params, "consent": False})
             weather.assert_not_called()
@@ -580,7 +586,7 @@ class VisitorTests(unittest.TestCase):
                 info = search(db,{"q":f"신관 {wing}동 출입구"})["answer"]["text"]
                 self.assertIn(wing+"동",info)
                 self.assertNotIn(("B" if wing=="A" else "A")+"동",info)
-            for q in ("북문에서 신관 A동 남쪽 출입구까지","북문에서 23동 동쪽 후문까지"):
+            for q in ("북문에서 신관 A동 남쪽 출입구까지",):
                 self.assertNotIn("preview",search(db,{"q":q})["answer"].get("named_route",{}))
 
     # 캠퍼스 경계와 보행 노드 연결 한도 검증
@@ -590,8 +596,8 @@ class VisitorTests(unittest.TestCase):
         with closing(open_database()) as db:
             start = route(db, params)["start_point"]
             snap_distance = 90
-            with (patch("visitor_routes.boundary_offset", return_value=45) as boundary,
-                  patch("visitor_routes.distance", side_effect=lambda _origin, point: snap_distance if point == start else 150)):
+            with (patch("backend.navigation.routes.boundary_offset", return_value=45) as boundary,
+                  patch("backend.navigation.routes.distance", side_effect=lambda _origin, point: snap_distance if point == start else 150)):
                 self.assertEqual(route(db, params)["gps"]["snap_distance_m"], 90)
                 snap_distance = 91
                 with self.assertRaisesRegex(ValueError, "가까운 교내 보행로"):

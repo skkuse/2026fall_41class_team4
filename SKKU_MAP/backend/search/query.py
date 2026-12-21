@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from decimal import Decimal
 from difflib import SequenceMatcher
-from meal_search import MealForm, MealInputError, MealPlan, interpret_meal
+from backend.dining.meal import MealForm, MealInputError, MealPlan, interpret_meal
 
 
 _MEAL_PRICE = re.compile(
@@ -28,16 +28,6 @@ class SearchQuery:
     text: str
     terms: str
     max_price: int | None = None
-
-
-@dataclass(frozen=True)
-class PreparedSearch:
-    """로컬 검색 조건, 외부 분석 가능한 잔여 질문과 방문 시간 조건을 분리한다."""
-
-    query: SearchQuery
-    provider_text: str
-    meal: MealPlan | None = None
-    price_source: str | None = None
 
 
 # 문자와 공백을 검색 비교용으로 통일
@@ -116,27 +106,18 @@ def parse_menu_budget(text: str) -> tuple[str, int | None]:
     return text[:match.start()] + ' ' + text[match.end():], price
 
 
-# 검색 종류와 조건을 검색 객체로 정리
-def prepare_search(text: str, kind: str, form: MealForm = MealForm()) -> PreparedSearch:
-    """기존 검색은 유지하고 식사 시간 검색에서만 음식·가격 문장을 따로 만든다.
-
-    API 응답에는 로컬 원문을 남긴다. 시간·현재 위치 표현은 서버 모델의 조건이므로
-    외부 분석에 넘기는 문장과 기존 식당 이름·메뉴 비교에서 제외한다.
-    """
-    if kind not in ('facility', 'restaurant') or not text.strip() or len(text) > 200:
-        return PreparedSearch(parse_query(text, kind), text)
-    if kind != 'restaurant':
-        return PreparedSearch(parse_query(text, kind), text.strip())
+def prepare_search(text: str, kind: str, form: MealForm) -> tuple[SearchQuery, MealPlan | None]:
+    """방문 시간 조건이 있으면 시간 표현을 제거한 뒤 메뉴와 예산을 읽는다."""
+    if kind != "restaurant" or not text.strip() or len(text) > 200:
+        return parse_query(text, kind), None
     intent = interpret_meal(text, form)
     if intent.plan is None:
-        return PreparedSearch(parse_query(text, kind), text.strip())
-    residual, explicit_price = parse_menu_budget(intent.residual)
-    price_source = 'query' if explicit_price is not None else 'form' if form.max_price is not None else None
-    price = explicit_price if explicit_price is not None else form.max_price
-    query = SearchQuery(kind, text.strip(), _query_terms(residual.lower().replace(',', '')), price)
-    # 키워드가 없는 시간·가격 조건은 로컬에서 이미 해석을 마쳤다.
-    provider_text = intent.residual if query.terms else ''
-    return PreparedSearch(query, provider_text, intent.plan, price_source)
+        return parse_query(text, kind), None
+    residual, price = parse_menu_budget(intent.residual)
+    if price is None:
+        price = form.max_price
+    terms = _query_terms(residual.lower().replace(",", ""))
+    return SearchQuery(kind, text.strip(), terms, price), intent.plan
 
 
 # 가격과 키워드에 맞는 메뉴 선별

@@ -17,33 +17,7 @@ window.VisitorTools = (() => {
   let previousRecommendationIds = [];
   let mealRequest, mealFilterKey;
 
-  // 방문자 API에 요청을 보내고 응답 처리
-  async function api(path, data, signal) {
-    const options = data === undefined ? {} : {
-      method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)
-    };
-    const usesAI = data?.use_ai === true;
-    const attempts = usesAI ? 1 : 2;
-    for (let attempt = 0; attempt < attempts; attempt++) {
-      signal?.throwIfAborted();
-      const deadline = AbortSignal.timeout(usesAI ? 10000 : path.startsWith("cafeteria?") ? 6500 : 3500);
-      const attemptSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
-      try {
-        const response = await fetch("/api/" + path, {...options, signal:attemptSignal});
-        if (attempt + 1 < attempts && [502,503,504].includes(response.status)) {
-          await response.body?.cancel();
-          continue;
-        }
-        const result = await response.json();
-        if (!response.ok) throw Error(result.error || "요청을 처리하지 못했습니다.");
-        return result;
-      } catch (error) {
-        signal?.throwIfAborted();
-        if (!(error instanceof TypeError || error instanceof SyntaxError || deadline.aborted)) throw error;
-        if (attempt + 1 === attempts) throw Error("연결이 잠시 끊겼습니다. 같은 화면에서 다시 시도해 주세요.");
-      }
-    }
-  }
+  const {api, search} = window.VisitorAPI;
 
   // 진행 중인 검색 요청 취소
   function cancelSearch() {
@@ -147,7 +121,7 @@ window.VisitorTools = (() => {
   }
 
   // 이름 기반 길안내의 미리보기 사용 또는 경로 요청
-  async function showNamedRoute(origin, destination, preference, preview, guideText, entrances = {}) {
+  async function showNamedRoute(origin, destination, preference, preview, entrances = {}) {
     choose(destination, false);
     const version = routeVersion;
     const controller = new AbortController();
@@ -164,21 +138,8 @@ window.VisitorTools = (() => {
           destination_floor:options.destination_floor};
       }
       showRoute(result);
-      const sections = [origin.name + " → " + destination.name, "약 " + result.minutes + "분"];
-      if (result.through_plan) sections[1]="도면 기준 예상 동선";
-      else if (result.map_estimated) sections[1]="도면 기준 예상 동선";
-      else if (result.indoor_distance_m) sections.push("실내 " + formatDistance(result.indoor_distance_m));
-      if (result.outdoor_distance_m) sections.push("실외 " + formatDistance(result.outdoor_distance_m));
-      if (!result.through_plan && preference === "rain" && !result.indoor_distance_m && result.outdoor_distance_m) {
-        sections.push("이 경로에 이용할 수 있는 등록 실내 구간이 없습니다");
-      }
-      $("answer-text").textContent = sections.join(" · ");
-      const departure = result.origin?.access_point;
-      const arrival = (["entrance", "indoor_segment"].includes(result.access_point?.kind) ||
-        (destination.number === "48" && result.access_point?.kind === "outdoor_approach")) ? result.access_point?.name : "";
-      $("answer-details").replaceChildren(...[
-        departure && "출발 · " + departure, ...(!guideText ? result.transitions || [] : []), arrival && "도착 · " + arrival, guideText, !guideText?.includes(result.approach_note) && result.approach_note,
-      ].filter(Boolean).map(text => html("li", text)));
+      $("answer-text").textContent = result.title || (origin.name + " → " + destination.name);
+      $("answer-details").replaceChildren(...(result.connection ? [html("li", result.connection)] : []));
     } catch (error) {
       if (version === routeVersion) $("route-status").textContent = error.message;
     } finally {
@@ -187,7 +148,7 @@ window.VisitorTools = (() => {
   }
 
   // 출발·도착 장소 변경 요소 생성
-  function namedRouteControls({origins, destinations, preference, guideText, entrances}) {
+  function namedRouteControls({origins, destinations, preference, entrances, chooseWing, sameWing}) {
     // 장소 후보 선택 상자 구성
     function select(places, label) {
       const field = document.createElement("select");
@@ -197,8 +158,20 @@ window.VisitorTools = (() => {
     }
     const from = select(origins, "출발 건물");
     const to = select(destinations, "도착 건물");
-    const trigger = action(entrances?.indoor_segment ? "실내 연결 구간 보기" : "교내 도보 경로 보기", () => showNamedRoute(
-      origins[from.selectedIndex], destinations[to.selectedIndex], preference, undefined, guideText, entrances));
+    const trigger = action(entrances?.indoor_segment ? "실내 연결 구간 보기" : "교내 도보 경로 보기", () => {
+      const origin = origins.find(place => place.id === Number(from.value));
+      const destination = sameWing ? origin : destinations.find(place => place.id === Number(to.value));
+      showNamedRoute(origin, destination, preference, undefined, entrances);
+    });
+    if (chooseWing) {
+      const fields = [from, to].filter(field => field.options.length > 1);
+      for (const field of fields) {
+        field.add(new Option(field.getAttribute("aria-label") + " 선택", ""), 0);
+        field.value = "";
+        field.onchange = () => { trigger.disabled = fields.some(f => !f.value); };
+      }
+      trigger.disabled = true;
+    }
     return [...(origins.length > 1 ? [from] : []), ...(destinations.length > 1 ? [to] : []), trigger];
   }
 
@@ -385,50 +358,34 @@ window.VisitorTools = (() => {
     render();
   }
 
-  // 셔틀과 흡연구역 안내 요청 분기
-  function searchCampusAdvisory() {
-    const question = $("place-query").value.trim();
-    if (state.mode !== "facility" || !question) return false;
-    const action = /어디|위치|어떻게|빌리|빌릴|빌려|대여|반납|할\s*(?:수|곳)|쓸\s*(?:수|곳)|뽑을|가능|충전기|보조배터리|충전돼지|스터디룸|노트북존/.test(question);
+  // 일반 검색은 로컬 결과를 유지하되, 안내·추천·제휴와 미일치 질문은 서버에 보낸다.
+  function submitSearch(useAI) {
+    if (useAI) return searchServer(true);
+    const question = state.query;
+    if (!question || state.mode === "tour") return applyMealFilters();
+
     if (!served) {
-      if (!action) return false;
-      const guide = StudentSearch.lookup(question, byNumber);
-      if (!guide || guide.namedRoute) return false;
-      showGuide(guide);
-      return true;
+      const action = /어디|위치|어떻게|빌리|빌릴|빌려|대여|반납|할\s*(?:수|곳)|쓸\s*(?:수|곳)|뽑을|가능|충전기|보조배터리|충전돼지|스터디룸|노트북존/.test(question);
+      const guide = state.mode === "facility" && action && StudentSearch.lookup(question, byNumber);
+      if (guide && !guide.namedRoute) return showGuide(guide);
+      return applyMealFilters();
     }
+
+    const compact = question.toLowerCase().replace(/\s+/g, "");
+    const partner = /제휴|스꾸패스|skkupass|할인|혜택|총학(?:생회)?(?:업체|식당|카페)|음료수?.{0,5}(무료|서비스|제공)/i.test(compact);
+    const meal = state.mode === "restaurant" && /파는(?:곳|식당|가게)|먹을(?:수있는)?(?:곳|식당)|어디서.*(?:먹|팔)|맛집|(?:추천|골라)(?:해줘|해주세요|해줄래|줘|주세요|줄래)?[?!.]*$/.test(compact);
+    if (partner || meal || (state.mode === "facility" && needsCampusGuide(question)) || !resultRows().length) {
+      return searchServer(false, question);
+    }
+    return applyMealFilters();
+  }
+
+  function needsCampusGuide(question) {
     const advisory = /셔틀|스쿨버스|통학버스|(?:인자|자인)버스|흡연|담배.*피|구름다리|(?:23|25)\s*동.*(?:후문|뒷문|동측\s*통로)|(?:31|32|51|61|62)\s*동.*(?:실내|통로|연결)/.test(question);
     const libraryGuide = /컴넷|북\s*라운지|시네마\s*룸|솦\s*:?\s*공방|셀프\s*스튜디오|랩\s*스페이스|lab\s*space|(?:idea|아이디어)\s*(?:lab|랩)|멀티미디어|스터디\s*(?:룸|실)\s*\d+\s*[-–—−]\s*\d+|(?:디도|도서관|학술정보관|48\s*동).*(?:층별|뭐\s*(?:가\s*)?있|대출|반납|좌석|게이트|영화|상영|qr|컴퓨터|pc|피씨|피시)/i.test(question);
     const study = /팀플|조별|조모임|(?:같이|여럿이)\s*(?:과제|공부|회의)|그룹\s*(?:과제|스터디)|줌|zoom|webex|웨벡스|(?:화상|온라인|비대면)\s*(?:수업|강의|회의|면접)|인강/i.test(question)
       && /곳|자리|공간|장소|어디|스터디룸|노트북존|컴넷/.test(question);
-    if (!advisory && !libraryGuide && !study && (!action || resultRows().length)) return false;
-    searchServer(false, question);
-    return true;
-  }
-
-  // 제휴 관련 질문을 일반 검색 API로 전달
-  function searchPartners() {
-    if (!served || state.mode === "tour" || !/제휴|스꾸패스|skkupass|할인|혜택|총학(?:생회)?(?:업체|식당|카페)|음료수?.{0,5}(무료|서비스|제공)/i.test(state.query.replace(/\s+/g, ""))) return false;
-    searchServer(false, state.query);
-    return true;
-  }
-
-  // 식당 추천 질문의 서버 처리 여부 결정
-  function searchMealRecommendation() {
-    if (!served || state.mode !== "restaurant") return false;
-    const question = $("place-query").value.trim();
-    const compact = question.toLowerCase().replace(/\s+/g, "");
-    if (!/파는(?:곳|식당|가게)|먹을(?:수있는)?(?:곳|식당)|어디서.*(?:먹|팔)|맛집|(?:추천|골라)(?:해줘|해주세요|해줄래|줘|주세요|줄래)?[?!.]*$/.test(compact)) return false;
-    searchServer(false, question);
-    return true;
-  }
-
-  // 로컬 검색에 결과가 없으면 서버로 재조회
-  function searchRegisteredFallback() {
-    const question = $("place-query").value.trim();
-    if (!served || state.mode === "tour" || !question || resultRows().length) return false;
-    searchServer(false, question);
-    return true;
+    return advisory || libraryGuide || study || /에서.+까지|부터.+까지|→|↔|->|~/.test(question);
   }
 
   // 검색 본문을 구성하고 응답 유형에 따라 화면 갱신
@@ -467,16 +424,9 @@ window.VisitorTools = (() => {
     }
     span.textContent = useAI ? "등록된 장소에서 추천을 찾는 중" : "검색 중";
     try {
-      let result, networkFallback = false;
       const payload = {q,kind:mode,use_ai:useAI,previous_recommendation_ids:previousRecommendationIds,...options};
       if (followUp && previousAIQuestion) payload.previous_question = previousAIQuestion;
-      try {
-        result = await api("search",payload,controller.signal);
-      } catch (error) {
-        if (!useAI || controller.signal.aborted) throw error;
-        networkFallback = true;
-        result = await api("search",{...payload,use_ai:false},controller.signal);
-      }
+      const {result, networkFallback} = await search(payload, controller.signal);
       if (request !== controller) return;
       const recommendation = result.answer?.recommendation;
       previousRecommendationIds = recommendation ? result.answer.references.map(ref => ref.id) : [];
@@ -484,10 +434,11 @@ window.VisitorTools = (() => {
           !result.analysis.amenity &&
           !["campus-indoor-guide", "campus-route", "campus-advisory", "campus-room"].includes(result.analysis.source)) {
         const guide = StudentSearch.lookup(q, byNumber);
-        if (guide && (!guide.namedRoute || result.match_type === "empty" || networkFallback)) {
+        const localGuide = guide && (guide.floorView || guide.cafeteria);
+        if (guide && (localGuide || result.match_type === "empty" || networkFallback)) {
           return await showGuide(guide);
         }
-        const origins = confirmedMealOrigin ? [] : StudentSearch.mealOrigins(q, byNumber);
+        const origins = confirmedMealOrigin || result.query.kind !== "restaurant" ? [] : StudentSearch.mealOrigins(q, byNumber);
         if (origins.length) {
           state.mode = "restaurant";
           // 출발지를 추가한 뒤 재검색
@@ -518,7 +469,7 @@ window.VisitorTools = (() => {
         previousAIQuestion = q;
       }
       const partnerSearch = ["partner", "partner_detail"].includes(result.analysis.operation);
-      const answerMode = (useAI || partnerSearch) && ["restaurant", "facility"].includes(result.query.kind) ? result.query.kind : mode;
+      const answerMode = (useAI || partnerSearch || result.analysis.categories?.length) && ["restaurant", "facility"].includes(result.query.kind) ? result.query.kind : mode;
       if (answerMode !== mode) {
         state.mode = answerMode;
         state.area = null;
@@ -544,14 +495,16 @@ window.VisitorTools = (() => {
       const sources = result.answer?.sources || [];
       const source = result.analysis.fallback_reason === "private_input" ?
         "위치 좌표나 연락처가 포함되어 일반 검색으로 처리했습니다." :
-        result.analysis.answer_review === "applied" ? "등록 검색 결과를 AI로 검토했습니다." :
+        networkFallback || result.analysis.fallback_reason ? "일반 검색 결과를 표시합니다." :
+        result.analysis.answer_review === "applied" ? "등록 자료를 바탕으로 AI가 작성했습니다." :
+        result.analysis.answer_review === "fallback" ? "등록 자료를 바탕으로 기본 답변을 표시합니다." :
         result.analysis.source === "campus-alias" ? "등록된 교내 별칭" :
         result.analysis.source === "catalog" ? "등록 자료로 확인한 답변" :
         result.analysis.source === "campus-route" ? "등록 보행로로 계산한 경로" :
         result.analysis.source === "campus-indoor-guide" ? "도면·출입 안내 자료" :
         result.analysis.search_expansion ? "등록 검색어 · " + result.analysis.search_expansion :
         sources.length ? "성균관대 공식 안내" : result.analysis.source === "openai" ? "등록 자료로 확인한 AI 추천" :
-        networkFallback || result.analysis.fallback_reason ? "일반 검색 결과를 표시합니다." : "";
+        "";
       const alternative = result.relaxed_conditions?.length ? "완화 조건 · " + result.relaxed_conditions.join(", ") : "";
       span.textContent = [source, useAI ? "" : result.message, alternative].filter(Boolean).join(" · ");
       if (result.answer && (partnerSearch || useAI || recommendation || result.analysis.search_expansion || result.analysis.food_profile ||
@@ -591,12 +544,12 @@ window.VisitorTools = (() => {
           const origins = route.origins.map(id=>buildingRows.find(place=>place.id === id)).filter(Boolean);
           const destinations = route.destinations.map(id=>buildingRows.find(place=>place.id === id)).filter(Boolean);
           if (origins.length && destinations.length) {
-            const guideText = result.answer.route_note || (result.analysis.source === "campus-indoor-guide" ? result.answer.text : "");
             const entrances = {origin_entrance_id:route.origin_entrance_id, destination_entrance_id:route.destination_entrance_id,
               indoor_segment:route.indoor_segment, ...route.floor_options};
-            $("answer-places").prepend(...namedRouteControls({origins, destinations, preference:route.preference, guideText, entrances}));
+            $("answer-places").prepend(...namedRouteControls({origins, destinations, preference:route.preference, entrances,
+              chooseWing:route.choose_wing, sameWing:route.same_wing}));
             if (route.preview && origins.length === 1 && destinations.length === 1) {
-              showNamedRoute(origins[0], destinations[0], route.preference, route.preview, guideText, entrances);
+              showNamedRoute(origins[0], destinations[0], route.preference, route.preview, entrances);
             }
           }
         }
@@ -605,7 +558,7 @@ window.VisitorTools = (() => {
           const from = buildingRows.find(place => place.id === indoor.origins[0]);
           const to = buildingRows.find(place => place.id === indoor.destinations[0]);
           if (from && to) $("answer-places").prepend(action("구름다리 연결 구간 보기", () =>
-            showNamedRoute(from, to, indoor.preference, indoor.preview, "각 건물의 표시된 층에서 출발하는 구름다리 구간입니다.")));
+            showNamedRoute(from, to, indoor.preference, indoor.preview)));
         }
         if (result.answer.show_pins) {
           const pins = result.answer.pin_point && state.serviceResults.length === 1
@@ -795,13 +748,19 @@ window.VisitorTools = (() => {
     $("route-status").textContent = result.edges.length
       ? "약 " + result.minutes + "분 · " + formatDistance(result.distance) + " · " + routeLabel
       : result.origin ? "출발지와 목적지가 같은 안내 지점입니다." : "현재 위치가 목적지의 안내 지점과 가깝습니다.";
-    if (result.map_estimated) $("route-status").textContent = result.outdoor_distance_m
-      ? "실내 점선 · 실외 실선" : "실내 예상 경로 · 점선";
+    if (result.map_estimated && result.edges.length) {
+      const lines = result.outdoor_distance_m ? "실내 점선 · 실외 실선" : "실내 예상 경로 · 점선";
+      $("route-status").textContent = result.estimated_distance_m == null ? lines
+        : "총 약 " + formatDistance(result.estimated_distance_m) + " · " + lines;
+    }
     const breakdown = [];
-    if (stairs.size) breakdown.push("계단 "+stairs.size+"곳");
     if (result.weather === "unavailable") breakdown.push("날씨 확인 불가");
     if (result.outdoor_distance_m) breakdown.push("실외 " + formatDistance(result.outdoor_distance_m));
     if (result.indoor_distance_m) breakdown.push("실내 " + formatDistance(result.indoor_distance_m));
+    if (result.estimated_indoor_m && result.outdoor_distance_m)
+      breakdown.push("실내 약 " + formatDistance(result.estimated_indoor_m));
+    if (result.stairs_m) breakdown.push("계단 약 " + formatDistance(result.stairs_m) + " 포함");
+    if (result.connecting_doors) breakdown.push(...result.connecting_doors);
     if (result.gps?.snap_distance_m >= 15) breakdown.push("보행 시작점까지 약 " + formatDistance(result.gps.snap_distance_m));
     $("route-breakdown").textContent = breakdown.join(" · ");
     $("route-overview").hidden = false;
@@ -828,7 +787,9 @@ window.VisitorTools = (() => {
         const floors = [...new Set([floorLocation(step.start_building, step.start_floor),
           floorLocation(step.end_building, step.end_floor)].filter(Boolean))].join(" → ");
         const entry = step.enter_via && step.enter_via + " 진입";
-        description = [entry,step.name || "실내 통로",floors,step.distance_m != null && formatDistance(step.distance_m)].filter(Boolean).join(" · ");
+        const length = step.distance_m != null ? formatDistance(step.distance_m)
+          : step.estimated_distance_m >= 0.5 && "약 " + formatDistance(step.estimated_distance_m);
+        description = [entry,step.name || "실내 통로",floors,length].filter(Boolean).join(" · ");
       }
       const item = html("li");
       if (!step.coordinates?.length) return html("li",description);
@@ -1085,8 +1046,7 @@ window.VisitorTools = (() => {
     $("tour-intro-text").textContent = "신입생 투어는 실행된 서비스에서 이용할 수 있습니다.";
   }
   // AI 검색 실행
-  return {searchPartners, tourPlaces, clear, selected, cancelSearch, searchAI:() => searchServer(true), searchCampusAdvisory,
-    searchMealRecommendation, searchRegisteredFallback, useMealLocation,
+  return {submitSearch, tourPlaces, clear, selected, cancelSearch, useMealLocation,
     applyMealFilters, clearMealFilters, showSchoolMeals,
     // 이전 질문 문맥 초기화
     resetConversation: () => { previousAIQuestion = ""; previousRecommendationIds = []; }};

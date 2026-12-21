@@ -76,7 +76,7 @@ def entrance_state(conn, when=None):
 # 우천 노출과 이동 비용을 비교해 다익스트라 탐색
 def find_route(conn, start_node, *, building_id=None, facility_id=None, target_node=None,
                preference="shortest", when=None, indoor_only=False, splits=None, plan=None, entrance_floor=None):
-    """Choose a reachable entrance or indoor destination regardless of opening hours."""
+    """목적지 후보 선택 → 보행 그래프 구성 → 최저 비용 경로 탐색."""
     if sum(value is not None for value in (building_id, facility_id, target_node)) != 1:
         raise ValueError("Specify one destination")
     if preference not in {"shortest", "rain"}:
@@ -84,14 +84,32 @@ def find_route(conn, start_node, *, building_id=None, facility_id=None, target_n
     splits = splits or {}
     if plan and not indoor_only and not plan.get("door_links"):
         raise ValueError("Plan nodes require checked doors")
-    # Plan vertices are scoped to this search. No synthetic map coordinates.
-    # 임시 분할점이나 도면에 등록된 노드인지 확인
-    def known(n):
-        return n in splits or (plan and str(n) in plan["points"])
-    if not known(start_node) and not conn.execute("SELECT 1 FROM nodes WHERE id=?", (start_node,)).fetchone():
+    if not known_node(conn, start_node, splits, plan):
         raise ValueError("Start node is missing")
+    if target_node is not None and not known_node(conn, target_node, splits, plan):
+        raise ValueError("Destination node is missing")
 
-    usable_doors, closed_nodes, is_open = entrance_state(conn, when)
+    doors, closed, is_open = entrance_state(conn, when)
+    goals, entrances, fallback = destination_nodes(
+        conn, building_id, facility_id, target_node, entrance_floor, doors, closed
+    )
+    graph = walking_graph(conn, indoor_only, plan, splits, closed, is_open)
+    if plan and plan.get("arrival_corridors"):
+        entrances = {**entrances, **plan["arrival_corridors"]}
+    return shortest_path(graph, start_node, preference, goals, entrances, fallback)
+
+
+def known_node(conn, node, splits, plan):
+    if node in splits or (plan and str(node) in plan["points"]):
+        return True
+    return conn.execute("SELECT 1 FROM nodes WHERE id=?", (node,)).fetchone() is not None
+
+
+def destination_nodes(conn, building_id, facility_id, target_node, entrance_floor, usable_doors, closed_nodes):
+    """시설 노드, 건물 출입구, 실외 접근점 순서로 목적지를 준비한다."""
+    if target_node is not None:
+        return {target_node: {"kind": "node"}}, {}, None
+
     goals, fallback = {}, None
     if facility_id is not None:
         item = conn.execute("SELECT building_id,node_id,floor FROM facilities WHERE id=?", (facility_id,)).fetchone()
@@ -106,7 +124,7 @@ def find_route(conn, start_node, *, building_id=None, facility_id=None, target_n
             raise ValueError("Building is missing")
         name, fallback = item
         fallback = outdoor_approach(conn, building_id, fallback, closed_nodes)
-        # A facility's own reachable node takes priority over a building entrance.
+        # 시설의 연결점에 도달할 수 없을 때 사용할 출입구를 준비한다.
         entrance_goals = usable_doors[building_id]
         if entrance_floor:
             entrance_goals = {n:d for n,d in entrance_goals.items() if d["floor"] == entrance_floor}
@@ -114,12 +132,11 @@ def find_route(conn, start_node, *, building_id=None, facility_id=None, target_n
         if facility_id is not None:
             same_floor = {node: door for node, door in entrance_goals.items() if door["floor"] == room_floor}
             entrance_goals = same_floor or {node: door for node, door in entrance_goals.items() if door["floor"] is None} or entrance_goals
-    else:
-        if not known(target_node) and not conn.execute("SELECT 1 FROM nodes WHERE id=?", (target_node,)).fetchone():
-            raise ValueError("Destination node is missing")
-        goals[target_node] = {"kind": "node"}
-        entrance_goals = {}
+    return goals, entrance_goals, (fallback, name) if fallback is not None else None
 
+
+def walking_graph(conn, indoor_only, plan, splits, closed_nodes, is_open):
+    """실내 복도와 실외 보행로를 연결하고 요청에서 지정한 복도 지점을 추가한다."""
     passages = conn.execute("""
         SELECT start_node,end_node,distance,passage_type,name,building_id,start_floor,
                end_building_id,end_floor,access_status,schedule_key FROM indoor_passages
@@ -156,7 +173,11 @@ def find_route(conn, start_node, *, building_id=None, facility_id=None, target_n
             chain = [(0, step.start), *cuts, (1, step.end)]
             for (t, a), (u, b) in zip(chain, chain[1:]):
                 join(replace(step, start=a, end=b, distance=(u-t)*step.distance))
+    return graph
 
+
+def shortest_path(graph, start_node, preference, goals, entrance_goals, fallback):
+    """다익스트라 탐색. 우천 시 실외 거리, 전체 거리 순서로 비용을 비교한다."""
     costs = {start_node: (0.0, 0.0)}
     pending = [(0.0, 0.0, start_node)]
     previous = {}
@@ -182,8 +203,9 @@ def find_route(conn, start_node, *, building_id=None, facility_id=None, target_n
                 heappush(pending, (*next_cost, step.end))
     if entrance_result is not None:
         return route_result(entrance_result, entrance_goals[entrance_result], previous)
-    if fallback in reached:
-        return route_result(fallback, {"kind": "outdoor_approach", "name": name}, previous)
+    if fallback and fallback[0] in reached:
+        node, name = fallback
+        return route_result(node, {"kind": "outdoor_approach", "name": name}, previous)
     raise ValueError("No connected destination")
 
 

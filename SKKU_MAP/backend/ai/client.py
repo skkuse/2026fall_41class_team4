@@ -6,11 +6,12 @@ import re
 import ssl
 from dataclasses import dataclass, field
 from pathlib import Path
+from backend.paths import ROOT
 from queue import Empty, SimpleQueue
 from threading import BoundedSemaphore, Thread
 from time import monotonic
 
-CONFIG_PATH = Path(__file__).resolve().parent / ".private" / "openai.local.json"
+CONFIG_PATH = ROOT / ".private" / "openai.local.json"
 OPENAI_HOST = 'api.openai.com'
 OPENAI_PATH = '/v1/responses'
 CONFIG_LIMIT = 4096
@@ -92,6 +93,8 @@ def send_responses(parameters, settings, deadline):
     URL과 경로는 상수다. stdlib HTTPSConnection은 리다이렉트와 재시도를 하지 않는다.
     운영체제 기본 신뢰 저장소로 인증서·이름을 검증하며, 인증 키는 요청 헤더에만 쓴다.
     """
+    if settings is None:
+        raise AIUnavailable("not_configured")
     payload = json.dumps({**parameters, 'model': settings.model, 'store': False}, ensure_ascii=False).encode('utf-8')
     # 기본 인증서 저장소를 쓰면서 환경의 TLS 세션 키 로그 설정은 상속하지 않는다.
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)

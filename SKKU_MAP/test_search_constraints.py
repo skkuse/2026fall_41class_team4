@@ -3,7 +3,8 @@ from contextlib import closing
 import unittest
 from unittest.mock import patch
 
-from visitor_service import search, open_database
+from backend.search.service import search
+from backend.storage.repository import open_database
 
 
 class SearchConstraintTests(unittest.TestCase):
@@ -14,9 +15,9 @@ class SearchConstraintTests(unittest.TestCase):
                       catalog=dict(operation="menu", scope="all", category="", dish="냉소바",
                                    limit=None, minute=None, weekdays=[], landmark=""))
         with (closing(open_database()) as db,
-              patch("visitor_service.ai_status", return_value={"available":True}),
-              patch("visitor_service.interpret_question", return_value=intent),
-              patch("visitor_service.review_compound_result", side_effect=lambda result, enabled: result)):
+              patch("backend.search.service.ai_status", return_value={"available":True}),
+              patch("backend.search.service.interpret_question", return_value=intent),
+              patch("backend.search.service.compose_answer", side_effect=lambda result, enabled: result)):
             # 범위 조건 검색 실행
             def ask(q):
                 return search(db, {"kind":"restaurant", "q":q, "use_ai":True})
@@ -46,33 +47,33 @@ class SearchConstraintTests(unittest.TestCase):
 
     # 잘못된 개수 입력 시 예산 보존 검증
     def test_invalid_optional_count_preserves_budget(self):
-        from visitor_ai import interpret_question
-        response = dict(scope="restaurant", target="menu", keyword="김밥", max_price=5000,
+        from backend.ai.intent import interpret_question
+        response = dict(action="get_statistics", building="", route=None, target="menu", keyword="김밥", max_price=5000,
                         dining_minutes=None, legs=None, limit_minutes=None,
                         catalog=dict(operation="budget", scope="all", category="", dish="김밥",
                                      limit=5000, minute=None, weekdays=[], landmark=""))
-        with (patch("visitor_ai.read_ai_config", return_value=object()),
-              patch("visitor_ai.send_responses", return_value=b"{}"),
-              patch("visitor_ai.response_conditions", return_value=response)):
+        with (patch("backend.ai.intent.read_ai_config", return_value=object()),
+              patch("backend.ai.intent.send_responses", return_value=b"{}"),
+              patch("backend.ai.intent.response_conditions", return_value=response)):
             intent = interpret_question("5천원 이하 김밥", "restaurant")
             self.assertIsNone(intent["catalog"])
             self.assertEqual(intent["max_price"], 5000)
 
     # 재시도 시 전체 제한 시간 공유 검증
     def test_retry_uses_one_deadline(self):
-        from visitor_ai import interpret_question
-        response = dict(scope="restaurant", target="meal", keyword="", max_price=8000,
+        from backend.ai.intent import interpret_question
+        response = dict(action="recommend_restaurant", building="", target="meal", keyword="", max_price=8000,
                         dining_minutes=20, limit_minutes=55, legs=2, catalog=None, route=None)
-        with (patch("visitor_ai.read_ai_config", return_value=object()),
-              patch("visitor_ai.send_responses", return_value=b"{}") as send,
-              patch("visitor_ai.response_conditions", side_effect=[{}, response])):
-            self.assertEqual(interpret_question("왕복 55분 안에 먹을 곳", "facility"), response)
+        with (patch("backend.ai.intent.read_ai_config", return_value=object()),
+              patch("backend.ai.intent.send_responses", return_value=b"{}") as send,
+              patch("backend.ai.intent.response_conditions", side_effect=[{}, response])):
+            self.assertEqual(interpret_question("왕복 55분 안에 먹을 곳", "facility"), {**response, "scope":"restaurant"})
             self.assertEqual(send.call_count, 2)
             self.assertEqual(send.call_args_list[0].args[-1], send.call_args_list[1].args[-1])
 
     # 복합 원화 표현 해석 검증
     def test_compound_won(self):
-        from visitor_service import normalize_menu_prices
+        from backend.search.terms import normalize_menu_prices
         self.assertEqual(normalize_menu_prices("팔천오백 원 이하"), "8500원 이하")
         self.assertEqual(normalize_menu_prices("1만 2천 5백 원 미만"), "12500원 미만")
         with closing(open_database()) as db:
@@ -97,7 +98,8 @@ class SearchConstraintTests(unittest.TestCase):
 
     # 한글 금액 경계값 검증
     def test_korean_won_boundaries(self):
-        from visitor_service import normalize_menu_prices, parse_menu_budget
+        from backend.search.terms import normalize_menu_prices
+        from backend.search.query import parse_menu_budget
         for phrase, amount in [("만이천", 12000), ("만 이천", 12000), ("일만 이천", 12000),
                                ("1만이천", 12000), ("만2천", 12000), ("1만2,000", 12000),
                                ("십이만 삼천사백오십육", 123456), ("이만 오천", 25000),
@@ -113,9 +115,9 @@ class SearchConstraintTests(unittest.TestCase):
         intent = dict(scope="restaurant", target="menu", keyword="토마토파스타",
                       max_price=11999, dining_minutes=15, legs=2, limit_minutes=45)
         with (closing(open_database()) as db,
-              patch("visitor_service.ai_status", return_value={"available":True}),
-              patch("visitor_service.interpret_question",return_value=intent),
-              patch("visitor_service.review_compound_result",side_effect=lambda result, enabled:result)):
+              patch("backend.search.service.ai_status", return_value={"available":True}),
+              patch("backend.search.service.interpret_question",return_value=intent),
+              patch("backend.search.service.compose_answer",side_effect=lambda result, enabled:result)):
             for ai in (False, True):
                 for suffix, expected in [("까지",12000), ("이내",12000), ("미만",11999)]:
                     q = f"왕복 45분 안에 토마토파스타 먹을 곳, 식사 15분, 만이천 원{suffix}"

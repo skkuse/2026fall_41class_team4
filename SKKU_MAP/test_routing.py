@@ -4,13 +4,13 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
-from routing import KST, find_route, outdoor_edges
-from data.floor_routes import install
-from data.engineering_walk import install as install_engineering_walk
-from data.floor_links import install as install_floor_links
+from backend.navigation.routing import KST, find_route, outdoor_edges
+from fixtures.floor_routes import install
+from fixtures.engineering_walk import install as install_engineering_walk
+from fixtures.floor_links import install as install_floor_links
 
 
-DATA = Path(__file__).parent / "data"
+from backend.paths import DATA
 OPEN = datetime(2026, 12, 4, 12, tzinfo=KST)
 AFTER_A = datetime(2026, 12, 4, 21, tzinfo=KST)
 CLOSED = datetime(2026, 12, 5, 1, tzinfo=KST)
@@ -69,7 +69,7 @@ class RouteTests(unittest.TestCase):
                     with self.subTest(start=start, preference=preference):
                         result = find_route(db, start, target_node=target, preference=preference)
                         self.assertFalse(set(result["nodes"]).intersection(range(920231002, 920231006)))
-                        self.assertIn(4658244107, result["nodes"])
+                        self.assertIn(98123003, result["nodes"])
                         self.assertGreater(result["indoor_m"], 70)
                         self.assertTrue(all(step.start_floor == "1F" for step in result["steps"] if step.kind != "outdoor"))
             db.execute("UPDATE indoor_passages SET access_status='closed' WHERE id BETWEEN 92022010 AND 92022012")

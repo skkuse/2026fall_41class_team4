@@ -7,8 +7,8 @@ import unicodedata
 
 from data.partner_search import matching_partners, offer_lines
 from data.restaurant_distance import distance
-from meal_context import EXTRAS, priority
-from restaurant_hours import DAYS, active_hours, display_clock, registered_hours
+from backend.dining.context import EXTRAS, priority
+from backend.dining.hours import DAYS, active_hours, display_clock, registered_hours
 
 
 CAFES = re.compile(r"카페|디저트|커피")
@@ -561,9 +561,12 @@ def catalog_answer(places, query, now, normalize, canonical_dish, origin, *, ori
     meal_only = op in {"budget","solo","soup","open_cheapest"}
     entries = []
     dish = canonical_dish(query.dish)
+    top_stores = op in {"ascending", "cheapest"} and query.limit is not None and bool(dish)
     for place in places:
         for raw in place["menus"]:
             name = canonical_dish(raw["name"])
+            if top_stores and re.search(r"사이즈업|추가|변경|주문시|주문가능|구매시|세트|리필|할인|쿠폰", name):
+                continue
             if (dish and dish not in name) or (op == "soup" and not SOUP.search(name)):
                 continue
             if op in {"solo","budget","open_cheapest"} and not dish and not priority(name,"meal"):
@@ -584,6 +587,13 @@ def catalog_answer(places, query, now, normalize, canonical_dish, origin, *, ori
         return answer_data("요청 조건과 일치하는 등록 메뉴를 확인하지 못했습니다." + extra)
     if op in {"cheapest","ascending","open_cheapest","count","average"}:
         entries.sort(key=lambda item:(item[1]["price"],item[0]["name"],item[1]["name"]))
+    if top_stores:
+        # 매장별 최저 단품 가격 한 건씩만 비교한다.
+        cheapest = {}
+        for place, menu in entries:
+            cheapest.setdefault(place["id"], (place, menu))
+        entries = list(cheapest.values())[:query.limit]
+        op = "ascending"
     if op in {"cheapest","open_cheapest"}:
         lowest = entries[0][1]["price"]
         entries = [row for row in entries if row[1]["price"] == lowest]

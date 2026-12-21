@@ -5,8 +5,8 @@ from datetime import date, datetime, timedelta
 import re
 
 from data.restaurant_distance import distance
-from routing import KST
-from visitor_repository import building_places
+from backend.navigation.routing import KST
+from backend.storage.repository import building_places
 
 
 INTERCAMPUS = ("학교 인·자 셔틀 시간표", "https://www.skku.edu/skku/campus/support/welfare_12.do?mode=hnView&srId=52")

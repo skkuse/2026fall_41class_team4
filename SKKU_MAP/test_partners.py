@@ -1,8 +1,8 @@
 import unittest
 from unittest.mock import patch
 
-from visitor_repository import open_database, restaurant_places
-from visitor_service import search
+from backend.storage.repository import open_database, restaurant_places
+from backend.search.service import search
 
 
 class PartnerTests(unittest.TestCase):
@@ -24,8 +24,8 @@ class PartnerTests(unittest.TestCase):
                     self.assertIn(offer[key], result["answer"]["text"])
 
     # 제휴 조건별 필터 검증
-    @patch("visitor_service.ai_status", return_value={"available": True})
-    @patch("visitor_service.interpret_question", return_value={"scope":"restaurant","catalog":{"operation":"partner"}})
+    @patch("backend.search.service.ai_status", return_value={"available": True})
+    @patch("backend.search.service.interpret_question", return_value={"scope":"restaurant","catalog":{"operation":"partner"}})
     def test_partner_filters(self, interpret, status):
         for ai in (False, True):
             for q, count in (("총학 제휴 업체",33), ("제휴 카페",6), ("10% 할인",10),
@@ -58,7 +58,7 @@ class PartnerTests(unittest.TestCase):
     # 영업시간과 위치 검증
     def test_store_hours_and_location(self):
         from datetime import datetime
-        from restaurant_hours import active_hours, registered_hours
+        from backend.dining.hours import active_hours, registered_hours
         stores = {p["id"]:p for p in restaurant_places(self.db)}
         hours = lambda rid: stores[rid]["operating_hours"]
         self.assertAlmostEqual(stores[419]["latitude"],37.297778554)

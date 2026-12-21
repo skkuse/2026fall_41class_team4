@@ -8,7 +8,7 @@ import re
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from routing import KST
+from backend.navigation.routing import KST
 
 
 URL = "https://www.skku.edu/skku/campus/support/welfare_11_1.do"

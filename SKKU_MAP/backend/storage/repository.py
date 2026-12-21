@@ -2,15 +2,14 @@
 
 from collections import defaultdict
 import json
-from pathlib import Path
+from backend.paths import DATA
 import sqlite3
 
 from data.partner_search import offers
 from data.building_introductions import building_introductions
 
 
-ROOT = Path(__file__).resolve().parent
-DATABASE = ROOT / "data" / "skku_map.sqlite3"
+DATABASE = DATA / "skku_map.sqlite3"
 
 
 # SQLite를 읽기 전용으로 열기
@@ -99,3 +98,19 @@ def get_place(db, kind, identifier):
     if kind in {"building", "facility"}:
         return next((p for p in facility_places(db) if p["kind"] == kind and p["id"] == identifier), None)
     return None
+
+
+def registered_categories(db):
+    rows = db.execute("SELECT DISTINCT category FROM restaurants WHERE category <> '' ORDER BY category")
+    return tuple(row[0] for row in rows)
+
+
+def search_options(db):
+    """AI에는 공개된 분류명과 안내 제목만 제공한다."""
+    facilities = db.execute("""SELECT DISTINCT category FROM facilities
+                               WHERE category NOT IN ('기타','예비','') ORDER BY category""")
+    guides = {}
+    if db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='campus_guides'").fetchone():
+        guides = dict(db.execute("SELECT guide_key, title FROM campus_guides ORDER BY guide_key"))
+    return {"restaurants": registered_categories(db),
+            "facilities": [row[0] for row in facilities], "guides": guides}

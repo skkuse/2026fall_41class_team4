@@ -15,19 +15,20 @@ import sqlite3
 import ssl
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from discovery_export import discovery_data, discovery_script
-from campus_dining import today_menu
-from visitor_ai import AI_CONFIG, ai_status
-from visitor_repository import DATABASE, ROOT, campus_map, dataset, get_place, open_database, restaurant_places
-from visitor_routes import route
-from visitor_service import search, tour  # [검색 3] search의 정의는 visitor_service.py에 있다.
-from http_response import response_body
-from local_server import LoopbackHTTPServer
-from skku_map_backups import daily_snapshot
+from backend.storage.discovery import discovery_data, discovery_script
+from backend.dining.cafeteria import today_menu
+from backend.ai.client import CONFIG_PATH as AI_CONFIG, ai_status
+from backend.paths import ROOT
+from backend.storage.repository import DATABASE, campus_map, dataset, get_place, open_database, restaurant_places
+from backend.navigation.routes import route
+from backend.search.campus import tour
+from backend.search.service import search  # [검색 3] search의 정의는 backend/search/service.py에 있다.
+from backend.http_server import LoopbackHTTPServer, response_body
+from backend.storage.backups import daily_snapshot
 
 WEB = ROOT / "campus_map"
 LOGGER = logging.getLogger("skku_map.visitor")
-PUBLIC_ASSETS = frozenset("campus-access.js catalogue.js device-location.js discovery-data.js discovery.css discovery.js entrance-evidence.js floorplan.js gps-test.html gps-test.js index.html rectification.js room-evidence.js schematic-coordinates.js sheet-gestures.js student-search.js trace-source.js traces.js vendor/leaflet/leaflet.css vendor/leaflet/leaflet.js visitor-floor-plans.js visitor-tools.js".split())
+PUBLIC_ASSETS = frozenset("api.js campus-access.js catalogue.js device-location.js discovery-data.js discovery.css discovery.js entrance-evidence.js floorplan.js gps-test.html gps-test.js index.html rectification.js room-evidence.js schematic-coordinates.js sheet-gestures.js student-search.js trace-source.js traces.js vendor/leaflet/leaflet.css vendor/leaflet/leaflet.js visitor-floor-plans.js visitor-tools.js".split())
 BUNDLED_PAGES = {"index.html", "gps-test.html"}
 INTERNAL_NETWORKS = tuple(IPv4Network(cidr) for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"))
 
